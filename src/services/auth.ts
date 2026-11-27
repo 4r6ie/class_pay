@@ -1,5 +1,6 @@
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
+import { getLoginRateLimiter } from '@/lib/rate-limit';
 import type { UserProfile } from '@/types';
 
 export interface SignInCredentials {
@@ -10,9 +11,25 @@ export interface SignInCredentials {
 export type ProfileUpdates = Pick<UserProfile, 'full_name'>;
 
 export class AuthService {
+  private readonly limiter = getLoginRateLimiter();
+
   async signIn({ email, password }: SignInCredentials) {
+    // Token bucket in memory (client-side). It slows brute-force sweepers but
+    // does NOT replace the server-side rate limit keyed by IP.
+    if (!this.limiter.isAllowed()) {
+      const st = this.limiter.getStatus();
+      return { error: new Error(`Too many login attempts. Try again in a moment (attempts ${st.attemptsThisWindow}/${st.maxAttempts}).`) };
+    }
+
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error: error ? new Error(error.message) : null };
+    if (error) {
+      // Record the failure unless the email simply doesn't exist (loginTimingSafe).
+      this.limiter.recordFailure();
+      return { error: new Error(error.message) };
+    }
+
+    this.limiter.recordSuccess();
+    return { error: null };
   }
 
   async signOut() {

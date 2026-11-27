@@ -1,7 +1,22 @@
+// Owner provisioning script.
+//
+// Creates the single owner (admin) account the first time it runs, and updates
+// its password on subsequent runs. It also upserts the admin profile with
+// role = 'admin' (the "authorized owner" that can manage all database records).
+//
+// Run:
+//   ADMIN_EMAIL=user@domain.com ADMIN_PASSWORD=Secret123! node scripts/seed-admin.mjs
+//
+// Environment (all from .env.seed, server-side only):
+//   SUPABASE_URL           Supabase project URL
+//   SUPABASE_SERVICE_ROLE_KEY  Supabase service-role key (never shipped to the browser)
+//   ADMIN_EMAIL            email of the single owner account
+//   ADMIN_PASSWORD         password for the owner account
+//   ADMIN_FULL_NAME        (optional) display name for the owner
+
 import { createClient } from '@supabase/supabase-js';
 
 const requiredEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'ADMIN_EMAIL', 'ADMIN_PASSWORD'];
-
 for (const name of requiredEnv) {
   if (!process.env[name]) {
     console.error(`Error: Missing required environment variable: ${name}`);
@@ -9,96 +24,56 @@ for (const name of requiredEnv) {
   }
 }
 
-const supabaseUrl = process.env.SUPABASE_URL;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const adminEmail = process.env.ADMIN_EMAIL;
 const adminPassword = process.env.ADMIN_PASSWORD;
-const adminFullName = process.env.ADMIN_FULL_NAME || 'Admin';
+const adminFullName = process.env.ADMIN_FULL_NAME || adminEmail;
 
-const supabase = createClient(supabaseUrl, serviceRoleKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
 });
 
 async function main() {
-  try {
-    // Check whether the admin account already exists
-    const { data: existingUsers, error: listError } = await supabase.auth.admin.listUsers({
-      filter: { email: adminEmail },
+  const { data: users, error: listError } = await supabase.auth.admin.listUsers({ page: 1, perPage: 100 });
+  if (listError) throw listError;
+
+  const admin = users?.find((u) => u.email === adminEmail);
+  let userId;
+
+  if (admin) {
+    const { error: updateError } = await supabase.auth.admin.updateUserById(admin.id, { password: adminPassword });
+    if (updateError) throw updateError;
+    userId = admin.id;
+    console.log(`Updated password for existing owner account: ${adminEmail}`);
+  } else {
+    const { data, error: createError } = await supabase.auth.admin.createUser({
+      email: adminEmail,
+      password: adminPassword,
+      email_confirm: true,
+      user_metadata: { full_name: adminFullName, role: 'admin' },
     });
-
-    if (listError) {
-      console.error(`Error checking for existing admin account: ${listError.message}`);
-      process.exit(1);
-    }
-
-    let userId;
-
-    if (existingUsers && existingUsers.length > 0) {
-      // User exists: update password
-      const existingUser = existingUsers[0];
-      userId = existingUser.id;
-
-      console.log(`Admin account already exists (${adminEmail}); updating password...`);
-
-      const { error: updateError } = await supabase.auth.admin.updateUserById(userId, {
-        password: adminPassword,
-      });
-
-      if (updateError) {
-        console.error(`Error updating admin password: ${updateError.message}`);
-        process.exit(1);
-      }
-
-      console.log('Admin password updated successfully.');
-    } else {
-      // User does not exist: create with email confirmed
-      console.log(`Creating admin account (${adminEmail})...`);
-
-      const { data: createdData, error: createError } = await supabase.auth.admin.createUser({
-        email: adminEmail,
-        password: adminPassword,
-        email_confirm: true,
-        user_metadata: { full_name: adminFullName },
-      });
-
-      if (createError) {
-        console.error(`Error creating admin account: ${createError.message}`);
-        process.exit(1);
-      }
-
-      userId = createdData.user.id;
-      console.log('Admin account created successfully.');
-    }
-
-    // Upsert the profile row with role = 'admin'
-    console.log('Upserting admin profile...');
-
-    const { error: profileError } = await supabase
-      .from('profiles')
-      .upsert(
-        {
-          id: userId,
-          role: 'admin',
-          full_name: adminFullName,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      );
-
-    if (profileError) {
-      console.error(`Error upserting admin profile: ${profileError.message}`);
-      process.exit(1);
-    }
-
-    console.log('Admin profile upserted successfully with role "admin".');
-    console.log('Admin account setup complete.');
-  } catch (err) {
-    console.error(`Unexpected error: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
+    if (createError) throw createError;
+    userId = data.user.id;
+    console.log(`Created owner account: ${adminEmail}`);
   }
+
+  const { error: profileError } = await supabase
+    .from('profiles')
+    .upsert(
+      {
+        id: userId,
+        email: adminEmail,
+        full_name: adminFullName,
+        role: 'admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  if (profileError) throw profileError;
+
+  console.log('Owner profile ready with role = admin.');
 }
 
-main();
+main().catch((err) => {
+  console.error(`Unexpected error: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});

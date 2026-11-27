@@ -1,0 +1,54 @@
+// Bot protection / anti-bot configuration.
+//
+// The SPA itself cannot solve a captcha: the token must be verified server-side.
+// This module only centralises the frontend-facing configuration (site keys)
+// and provides a honeypot field plus a validation hook so the login flow can be
+// hardened without scattering environment handling through every component.
+//
+// Environment variables (frontend only):
+//   VITE_BOT_PROTECTION_ENABLED  - set to "true" to enable checks
+//   VITE_RECAPTCHA_V3_SITE_KEY   - reCAPTCHA v3 site key (optional; empty disables)
+//   VITE_TURNSTILE_SITE_KEY      - Cloudflare Turnstile site key (optional; empty disables)
+//   VITE_HONEYPOT_FIELD_NAME     - hidden form field name (default "website")
+
+export interface BotProtectionConfig {
+  enabled: boolean;
+  recaptchaV3SiteKey: string;
+  turnstileSiteKey: string;
+  honeypotFieldName: string;
+  honeypotLabel: string;
+}
+
+export const BOT_PROTECTION_CONFIG: BotProtectionConfig = {
+  enabled: import.meta.env.VITE_BOT_PROTECTION_ENABLED === 'true',
+  recaptchaV3SiteKey: import.meta.env.VITE_RECAPTCHA_V3_SITE_KEY ?? '',
+  turnstileSiteKey: import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '',
+  honeypotFieldName: import.meta.env.VITE_HONEYPOT_FIELD_NAME ?? 'website',
+  honeypotLabel: 'Leave this field empty if you are human',
+};
+
+/** True when at least one captcha provider is configured. */
+export function isCaptchaConfigured(): boolean {
+  return Boolean(BOT_PROTECTION_CONFIG.recaptchaV3SiteKey || BOT_PROTECTION_CONFIG.turnstileSiteKey);
+}
+
+/** True when bot protection is fully enabled (captcha + honeypot). */
+export function isBotProtectionEnabled(): boolean {
+  return BOT_PROTECTION_CONFIG.enabled && isCaptchaConfigured();
+}
+
+/** The honeypot field name to use in the login form. */
+export function getHoneypotFieldName(): string {
+  return BOT_PROTECTION_CONFIG.honeypotFieldName;
+}
+
+/**
+ * Honeypot field validation: a real user's browser never fills this (it is
+ * visually hidden), but bots do. Reject any submission that contains a value.
+ */
+export function validateHoneypot(value: string | null | undefined): { ok: boolean; error?: string } {
+  if (value !== null && value !== undefined && String(value).trim() !== '') {
+    return { ok: false, error: 'Unexpected form input detected' };
+  }
+  return { ok: true };
+}

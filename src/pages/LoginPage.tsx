@@ -8,6 +8,7 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/Card';
 import { useAuth } from '../context/AuthContext';
+import { validateHoneypot, getHoneypotFieldName } from '@/lib/bot-protection';
 
 const loginSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -37,6 +38,15 @@ export function LoginPage() {
   const onSubmit = async (data: LoginForm) => {
     setIsLoading(true);
     setError(null);
+
+    // Anti-bot: a hidden honeypot is invisible to real users but filled by bots.
+    const honeyInput = document.getElementById(getHoneypotFieldName()) as HTMLInputElement | null;
+    const honey = validateHoneypot(honeyInput?.value);
+    if (!honey.ok) {
+      setError(honey.error ?? 'Unexpected form input detected');
+      setIsLoading(false);
+      return;
+    }
 
     const { error } = await signIn(data.email, data.password);
 
@@ -96,9 +106,19 @@ export function LoginPage() {
               >
                 {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
               </button>
-            </div>
+              </div>
 
-            <div className="flex items-center justify-between">
+              {/* Honeypot anti-bot field: invisible to humans, filled by bots. */}
+              <input
+              id={getHoneypotFieldName()}
+              name={getHoneypotFieldName()}
+              type="text"
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              />
+
+              <div className="flex items-center justify-between">
               <Link to="/forgot-password" className="text-sm text-primary-600 hover:text-primary-500">
                 Forgot password?
               </Link>

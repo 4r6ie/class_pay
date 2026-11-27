@@ -56,7 +56,8 @@ export class ReportsService {
         )
         .gte('payment_date', dateFrom)
         .lte('payment_date', dateTo)
-        .order('payment_date', { ascending: false }),
+        .order('payment_date', { ascending: false })
+        .limit(100),
     ]);
 
     const error =

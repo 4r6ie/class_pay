@@ -35,7 +35,7 @@ export class ActivitiesService {
       query = query.eq('is_active', filters.isActive);
     }
 
-    query = query.order('created_at', { ascending: false });
+    query = query.order('created_at', { ascending: false }).limit(50);
 
     const { data, error } = await query;
     return { data: (data || []) as CollectionActivity[], error };

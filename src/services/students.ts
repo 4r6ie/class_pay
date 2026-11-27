@@ -39,7 +39,7 @@ export class StudentsService {
       query = query.eq('is_archived', filters.isArchived);
     }
 
-    query = query.order('last_name', { ascending: true });
+    query = query.order('last_name', { ascending: true }).limit(50);
 
     const { data, error } = await query;
     return { data: (data || []) as Student[], error };

@@ -77,6 +77,8 @@ export class PaymentsService {
       query = query.eq('student_due.student_id', filters.studentId);
     }
 
+    query = query.order('payment_date', { ascending: false }).limit(50);
+
     const { data, error } = await query;
     return {
       data: (data || []) as PaymentWithRelations[],

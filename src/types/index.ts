@@ -151,3 +151,57 @@ export const STUDENT_CLASSIFICATIONS: { value: StudentClassification; label: str
   { value: 'regular', label: 'Regular' },
   { value: 'irregular', label: 'Irregular' },
 ];
+
+// ── Student management ──────────────────────────────────────────────
+
+export type SortField = 'last_name' | 'first_name' | 'student_number' | 'classification' | 'created_at';
+export type StudentClassificationFilter = 'all' | 'regular' | 'irregular';
+export type StudentArchiveFilter = 'all' | 'active' | 'archived';
+
+export interface StudentSearchFilters {
+  query: string;
+  classification: StudentClassificationFilter;
+  isArchived: StudentArchiveFilter;
+}
+
+export interface StudentPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export interface StudentFormValues {
+  last_name: string;
+  first_name: string;
+  middle_name: string;
+  student_number: string;
+  classification: StudentClassification;
+  course_year: string;
+}
+
+export interface ColumnMapping {
+  lastName?: number;
+  firstName?: number;
+  middleName?: number;
+  studentNumber?: number;
+  classification?: number;
+  courseYear?: number;
+  notes?: number;
+}
+
+export interface BulkImportRow {
+  last_name: string;
+  first_name: string;
+  middle_name: string;
+  student_number: string;
+  classification: StudentClassification;
+  course_year: string;
+  notes: string;
+}
+
+export interface BulkImportResult {
+  total: number;
+  success: number;
+  failed: number;
+  rows: Array<{ row: BulkImportRow; errors: string[] }>;
+}

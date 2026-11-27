@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { reportsService } from '@/services/reports';
+import { useCallback, useEffect, useState } from 'react';
+import { useReports } from '@/hooks/useReports';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/Table';
 import { Badge } from '../components/ui/Table';
@@ -7,50 +7,62 @@ import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { formatCurrency, formatDate } from '../utils/formatters';
-import { Download, Loader2, FileText, Users, DollarSign, Filter } from 'lucide-react';
+import { calculateDueStatus, getActivePayments } from '../utils/payments';
+import { Download, Loader2, FileText, Users, DollarSign, Filter, AlertCircle } from 'lucide-react';
 import { parseISO, startOfDay, endOfDay, format } from 'date-fns';
-import type { ReportData } from '@/services/reports';
+
+type ReportType = 'summary' | 'students' | 'activities' | 'transactions' | 'unpaid' | 'partial';
+
+interface SummaryMetric {
+  metric: string;
+  value: string | number;
+}
 
 export function ReportsPage() {
-  const [reportData, setReportData] = useState<ReportData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { reportData, summary, loading, error, fetchReportData, exportCSV } = useReports();
   const [dateRange, setDateRange] = useState<{ from: string; to: string }>({
     from: format(new Date(new Date().getFullYear(), 0, 1), 'yyyy-MM-dd'),
     to: format(new Date(), 'yyyy-MM-dd'),
   });
-  const [reportType, setReportType] = useState<'summary' | 'students' | 'activities' | 'transactions' | 'unpaid' | 'partial'>('summary');
+  const [reportType, setReportType] = useState<ReportType>('summary');
   const [classificationFilter, setClassificationFilter] = useState<'all' | 'regular' | 'irregular'>('all');
 
+  const loadReport = useCallback(() => {
+    if (!dateRange.from || !dateRange.to) return;
+
+    const fromDate = startOfDay(parseISO(dateRange.from)).toISOString();
+    const toDate = endOfDay(parseISO(dateRange.to)).toISOString();
+
+    void fetchReportData({
+      dateFrom: fromDate,
+      dateTo: toDate,
+      classificationFilter,
+    });
+  }, [dateRange, classificationFilter, fetchReportData]);
+
   useEffect(() => {
-    fetchReportData();
-  }, [dateRange, classificationFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+    loadReport();
+  }, [loadReport]);
 
-  const fetchReportData = async () => { // TS-FIX
-    try {
-      setLoading(true);
-      
-      const fromDate = startOfDay(parseISO(dateRange.from)).toISOString();
-      const toDate = endOfDay(parseISO(dateRange.to)).toISOString();
+  const generateSummaryReport = (): SummaryMetric[] => {
+    if (!summary) return [];
 
-      const { data, error } = await reportsService.getReportData({
-        dateFrom: fromDate,
-        dateTo: toDate,
-        classificationFilter,
-      });
-      if (error) throw error;
-      setReportData(data);
-    } catch (err) {
-      console.error('Error fetching report data:', err);
-    } finally {
-      setLoading(false);
-    }
+    return [
+      { metric: 'Total Expected', value: formatCurrency(summary.totalExpected) },
+      { metric: 'Total Collected', value: formatCurrency(summary.totalCollected) },
+      { metric: 'Outstanding', value: formatCurrency(summary.totalOutstanding) },
+      { metric: 'Fully Paid', value: summary.fullyPaid },
+      { metric: 'Partially Paid', value: summary.partiallyPaid },
+      { metric: 'Unpaid', value: summary.unpaid },
+      { metric: 'Exempt', value: summary.exempt },
+    ];
   };
 
   const generateStudentReport = () => {
     if (!reportData) return [];
-    
+
     const { students, student_dues, payments } = reportData;
-    
+
     return students.map(student => {
       const studentDues = student_dues.filter(d => d.student_id === student.id);
       let totalDue = 0;
@@ -61,18 +73,18 @@ export function ReportsPage() {
       let exempt = 0;
 
       studentDues.forEach(due => {
-        const duePayments = payments.filter(p => p.student_due_id === due.id);
-        const amountPaid = duePayments.reduce((sum, p) => sum + p.amount, 0);
-        
         if (due.is_exempt) {
           exempt++;
-        } else {
-          totalDue += due.amount_due;
-          totalPaid += amountPaid;
-          if (amountPaid >= due.amount_due) fullyPaid++;
-          else if (amountPaid > 0) partial++;
-          else unpaid++;
+          return;
         }
+
+        const status = calculateDueStatus(due, payments);
+        totalDue += due.amount_due;
+        totalPaid += status.amount_paid;
+
+        if (status.status === 'paid') fullyPaid++;
+        else if (status.status === 'partial') partial++;
+        else unpaid++;
       });
 
       return {
@@ -81,20 +93,20 @@ export function ReportsPage() {
         classification: student.classification,
         total_due: formatCurrency(totalDue),
         total_paid: formatCurrency(totalPaid),
-        balance: formatCurrency(totalDue - totalPaid),
+        balance: formatCurrency(Math.max(0, totalDue - totalPaid)),
         fully_paid: fullyPaid,
-        partial: partial,
-        unpaid: unpaid,
-        exempt: exempt,
+        partial,
+        unpaid,
+        exempt,
       };
     });
   };
 
   const generateActivityReport = () => {
     if (!reportData) return [];
-    
+
     const { activities, student_dues, payments } = reportData;
-    
+
     return activities.map(activity => {
       const activityDues = student_dues.filter(d => d.activity_id === activity.id);
       let totalDue = 0;
@@ -105,18 +117,18 @@ export function ReportsPage() {
       let exempt = 0;
 
       activityDues.forEach(due => {
-        const duePayments = payments.filter(p => p.student_due_id === due.id);
-        const amountPaid = duePayments.reduce((sum, p) => sum + p.amount, 0);
-        
         if (due.is_exempt) {
           exempt++;
-        } else {
-          totalDue += due.amount_due;
-          totalCollected += amountPaid;
-          if (amountPaid >= due.amount_due) fullyPaid++;
-          else if (amountPaid > 0) partial++;
-          else unpaid++;
+          return;
         }
+
+        const status = calculateDueStatus(due, payments);
+        totalDue += due.amount_due;
+        totalCollected += status.amount_paid;
+
+        if (status.status === 'paid') fullyPaid++;
+        else if (status.status === 'partial') partial++;
+        else unpaid++;
       });
 
       return {
@@ -124,21 +136,21 @@ export function ReportsPage() {
         total_students: activityDues.length,
         total_due: formatCurrency(totalDue),
         total_collected: formatCurrency(totalCollected),
-        progress: totalDue > 0 ? Math.round((totalCollected / totalDue) * 100) : 0,
+        progress: totalDue > 0 ? Math.min(100, Math.round((totalCollected / totalDue) * 100)) : 0,
         fully_paid: fullyPaid,
-        partial: partial,
-        unpaid: unpaid,
-        exempt: exempt,
+        partial,
+        unpaid,
+        exempt,
       };
     });
   };
 
   const generateTransactionReport = () => {
     if (!reportData) return [];
-    
-    return reportData.payments.map(payment => ({
+
+    return getActivePayments(reportData.payments).map(payment => ({
       date: formatDate(payment.payment_date),
-      student: payment.student_due?.student 
+      student: payment.student_due?.student
         ? `${payment.student_due.student.last_name}, ${payment.student_due.student.first_name}`
         : 'N/A',
       activity: payment.student_due?.activity?.name || 'N/A',
@@ -150,25 +162,24 @@ export function ReportsPage() {
 
   const generateUnpaidReport = () => {
     if (!reportData) return [];
-    
+
     const { student_dues, payments, students } = reportData;
-    const unpaid: any[] = [];
+    const unpaid: Array<Record<string, string | number>> = [];
 
     student_dues.forEach(due => {
       if (due.is_exempt) return;
-      const duePayments = payments.filter(p => p.student_due_id === due.id);
-      const amountPaid = duePayments.reduce((sum, p) => sum + p.amount, 0);
-      
-      if (amountPaid === 0) {
-        const student = students.find(s => s.id === due.student_id);
-        unpaid.push({
-          student_number: student?.student_number || '—',
-          name: student ? `${student.last_name}, ${student.first_name}` : 'N/A',
-          classification: student?.classification || 'N/A',
-          activity: due.activity?.name || 'N/A',
-          amount_due: formatCurrency(due.amount_due),
-        });
-      }
+
+      const status = calculateDueStatus(due, payments);
+      if (status.status !== 'unpaid') return;
+
+      const student = students.find(s => s.id === due.student_id);
+      unpaid.push({
+        student_number: student?.student_number || '—',
+        name: student ? `${student.last_name}, ${student.first_name}` : 'N/A',
+        classification: student?.classification || 'N/A',
+        activity: due.activity?.name || 'N/A',
+        amount_due: formatCurrency(due.amount_due),
+      });
     });
 
     return unpaid;
@@ -176,66 +187,50 @@ export function ReportsPage() {
 
   const generatePartialReport = () => {
     if (!reportData) return [];
-    
+
     const { student_dues, payments, students } = reportData;
-    const partial: any[] = [];
+    const partial: Array<Record<string, string | number>> = [];
 
     student_dues.forEach(due => {
       if (due.is_exempt) return;
-      const duePayments = payments.filter(p => p.student_due_id === due.id);
-      const amountPaid = duePayments.reduce((sum, p) => sum + p.amount, 0);
-      
-      if (amountPaid > 0 && amountPaid < due.amount_due) {
-        const student = students.find(s => s.id === due.student_id);
-        partial.push({
-          student_number: student?.student_number || '—',
-          name: student ? `${student.last_name}, ${student.first_name}` : 'N/A',
-          classification: student?.classification || 'N/A',
-          activity: due.activity?.name || 'N/A',
-          amount_due: formatCurrency(due.amount_due),
-          amount_paid: formatCurrency(amountPaid),
-          balance: formatCurrency(due.amount_due - amountPaid),
-        });
-      }
+
+      const status = calculateDueStatus(due, payments);
+      if (status.status !== 'partial') return;
+
+      const student = students.find(s => s.id === due.student_id);
+      partial.push({
+        student_number: student?.student_number || '—',
+        name: student ? `${student.last_name}, ${student.first_name}` : 'N/A',
+        classification: student?.classification || 'N/A',
+        activity: due.activity?.name || 'N/A',
+        amount_due: formatCurrency(due.amount_due),
+        amount_paid: formatCurrency(status.amount_paid),
+        balance: formatCurrency(status.remaining_balance),
+      });
     });
 
     return partial;
   };
 
-  const exportToCSV = (data: any[], filename: string) => {
-    if (data.length === 0) return;
-    
-    const headers = Object.keys(data[0]);
-    const rows = data.map(row => headers.map(h => `"${row[h] || ''}"`).join(','));
-    const csv = [headers.join(','), ...rows].join('\n');
-    
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${filename}_${format(new Date(), 'yyyy-MM-dd')}.csv`;
-    link.click();
-    URL.revokeObjectURL(link.href);
-  };
-
   const handleExport = () => {
-    let data: any[] = [];
+    let data: Array<Record<string, unknown>> = [];
     let filename = '';
 
     switch (reportType) {
       case 'summary':
-        data = generateSummaryReport();
+        data = generateSummaryReport() as unknown as Array<Record<string, unknown>>;
         filename = 'collection_summary';
         break;
       case 'students':
-        data = generateStudentReport();
+        data = generateStudentReport() as Array<Record<string, unknown>>;
         filename = 'student_payment_report';
         break;
       case 'activities':
-        data = generateActivityReport();
+        data = generateActivityReport() as Array<Record<string, unknown>>;
         filename = 'activity_collection_report';
         break;
       case 'transactions':
-        data = generateTransactionReport();
+        data = generateTransactionReport() as Array<Record<string, unknown>>;
         filename = 'transaction_history';
         break;
       case 'unpaid':
@@ -248,16 +243,20 @@ export function ReportsPage() {
         break;
     }
 
-    exportToCSV(data, filename);
+    exportCSV(data, `${filename}_${format(new Date(), 'yyyy-MM-dd')}.csv`);
   };
 
   const renderReportContent = () => {
+    if (!reportData) {
+      return <div className="py-8 text-center text-gray-500">No report data available.</div>;
+    }
+
     switch (reportType) {
       case 'summary':
         return (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {generateSummaryReport().map((item, i) => (
-              <Card key={i}>
+            {generateSummaryReport().map((item) => (
+              <Card key={item.metric}>
                 <CardContent className="p-4">
                   <p className="text-sm text-gray-500">{item.metric}</p>
                   <p className="text-2xl font-bold text-gray-900 mt-1">{item.value}</p>
@@ -285,8 +284,8 @@ export function ReportsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {generateStudentReport().map((row, i) => (
-                  <TableRow key={i}>
+                {generateStudentReport().map((row) => (
+                  <TableRow key={`${row.student_number}-${row.name}`}>
                     <TableCell>{row.student_number}</TableCell>
                     <TableCell>{row.name}</TableCell>
                     <TableCell><Badge variant={row.classification === 'regular' ? 'info' : 'warning'}>{row.classification}</Badge></TableCell>
@@ -321,8 +320,8 @@ export function ReportsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {generateActivityReport().map((row, i) => (
-                  <TableRow key={i}>
+                {generateActivityReport().map((row) => (
+                  <TableRow key={row.activity}>
                     <TableCell>{row.activity}</TableCell>
                     <TableCell>{row.total_students}</TableCell>
                     <TableCell className="text-right">{row.total_due}</TableCell>
@@ -358,8 +357,8 @@ export function ReportsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {generateTransactionReport().map((row, i) => (
-                  <TableRow key={i}>
+                {generateTransactionReport().map((row, index) => (
+                  <TableRow key={`${row.date}-${row.student}-${index}`}>
                     <TableCell>{row.date}</TableCell>
                     <TableCell>{row.student}</TableCell>
                     <TableCell>{row.activity}</TableCell>
@@ -386,8 +385,8 @@ export function ReportsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {generateUnpaidReport().map((row, i) => (
-                  <TableRow key={i}>
+                {generateUnpaidReport().map((row, index) => (
+                  <TableRow key={`${row.student_number}-${row.activity}-${index}`}>
                     <TableCell>{row.student_number}</TableCell>
                     <TableCell>{row.name}</TableCell>
                     <TableCell><Badge variant={row.classification === 'regular' ? 'info' : 'warning'}>{row.classification}</Badge></TableCell>
@@ -415,8 +414,8 @@ export function ReportsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {generatePartialReport().map((row, i) => (
-                  <TableRow key={i}>
+                {generatePartialReport().map((row, index) => (
+                  <TableRow key={`${row.student_number}-${row.activity}-${index}`}>
                     <TableCell>{row.student_number}</TableCell>
                     <TableCell>{row.name}</TableCell>
                     <TableCell><Badge variant={row.classification === 'regular' ? 'info' : 'warning'}>{row.classification}</Badge></TableCell>
@@ -433,7 +432,7 @@ export function ReportsPage() {
     }
   };
 
-  const reportTypes = [
+  const reportTypes: Array<{ value: ReportType; label: string; icon: typeof DollarSign }> = [
     { value: 'summary', label: 'Collection Summary', icon: DollarSign },
     { value: 'students', label: 'Student Payments', icon: Users },
     { value: 'activities', label: 'Activity Progress', icon: FileText },
@@ -442,7 +441,7 @@ export function ReportsPage() {
     { value: 'partial', label: 'Partial Payments', icon: Filter },
   ];
 
-  if (loading) {
+  if (loading && !reportData) {
     return (
       <div className="space-y-6">
         <div>
@@ -466,6 +465,21 @@ export function ReportsPage() {
           <p className="text-gray-500">Generate and export collection reports</p>
         </div>
       </div>
+
+      {error && (
+        <div
+          className="flex items-center justify-between gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"
+          role="alert"
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-5 w-5 flex-shrink-0" />
+            {error}
+          </span>
+          <Button variant="outline" size="sm" onClick={loadReport}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* Report Controls */}
       <Card>
@@ -494,13 +508,13 @@ export function ReportsPage() {
             <div className="flex items-end gap-3">
               <Select
                 value={reportType}
-                onChange={(e) => setReportType(e.target.value as any)}
+                onChange={(e) => setReportType(e.target.value as ReportType)}
                 options={reportTypes.map(t => ({ value: t.value, label: t.label }))}
                 className="w-48"
               />
               <Select
                 value={classificationFilter}
-                onChange={(e) => setClassificationFilter(e.target.value as any)}
+                onChange={(e) => setClassificationFilter(e.target.value as typeof classificationFilter)}
                 options={[
                   { value: 'all', label: 'All Students' },
                   { value: 'regular', label: 'Regular Only' },

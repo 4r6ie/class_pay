@@ -1,6 +1,10 @@
-import { useState, useCallback } from 'react';
-import { reportsService } from '@/services/reports';
-import type { ReportData, SummaryReport } from '@/services/reports';
+import { useCallback, useState } from 'react';
+import {
+  reportsService,
+  type ReportData,
+  type ReportFilters,
+  type SummaryReport,
+} from '@/services/reports';
 
 export function useReports() {
   const [reportData, setReportData] = useState<ReportData | null>(null);
@@ -8,12 +12,13 @@ export function useReports() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchReportData = useCallback(async (filters: any) => {
+  const fetchReportData = useCallback(async (filters: ReportFilters) => {
     setLoading(true);
     setError(null);
+
     try {
-      const { data, error } = await reportsService.getReportData(filters);
-      if (error) throw error;
+      const { data, error: serviceError } = await reportsService.getReportData(filters);
+      if (serviceError) throw serviceError;
       setReportData(data);
       setSummary(reportsService.generateSummaryReport(data));
     } catch (err) {
@@ -23,9 +28,12 @@ export function useReports() {
     }
   }, []);
 
-  const exportCSV = useCallback((data: any[], filename: string) => {
-    reportsService.exportToCSV(data, filename);
-  }, []);
+  const exportCSV = useCallback(
+    (data: Array<Record<string, unknown>>, filename: string) => {
+      reportsService.exportToCSV(data, filename);
+    },
+    []
+  );
 
   return {
     reportData,

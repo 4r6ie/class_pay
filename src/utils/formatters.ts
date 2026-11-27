@@ -61,44 +61,17 @@ export function formatRelativeTime(date: string | Date): string {
   return formatDate(d);
 }
 
-import type { PaymentStatus } from '../types';
+// Re-exported for backwards compatibility. The implementation lives in
+// utils/payments.ts so all financial calculations share one source of truth.
+export { calculatePaymentStatus } from './payments';
 
-export function calculatePaymentStatus(amountDue: number, amountPaid: number, isExempt: boolean): PaymentStatus {
-  if (isExempt) {
-    return {
-      status: 'exempt',
-      amount_due: amountDue,
-      amount_paid: amountPaid,
-      remaining_balance: 0,
-    };
-  }
-
-  const remaining = amountDue - amountPaid;
-
-  if (amountPaid <= 0) {
-    return {
-      status: 'unpaid',
-      amount_due: amountDue,
-      amount_paid: 0,
-      remaining_balance: amountDue,
-    };
-  }
-
-  if (remaining <= 0) {
-    return {
-      status: 'paid',
-      amount_due: amountDue,
-      amount_paid: amountPaid,
-      remaining_balance: 0,
-    };
-  }
-
-  return {
-    status: 'partial',
-    amount_due: amountDue,
-    amount_paid: amountPaid,
-    remaining_balance: remaining,
-  };
+/**
+ * Returns today's date in the user's local timezone as a yyyy-MM-dd value,
+ * suitable for <input type="date">. Avoids the UTC off-by-one-day issue.
+ */
+export function getTodayDateInputValue(date = new Date()): string {
+  const offsetMs = date.getTimezoneOffset() * 60000;
+  return new Date(date.getTime() - offsetMs).toISOString().split('T')[0];
 }
 
 export function getStatusColor(status: string): string {

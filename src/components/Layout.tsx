@@ -1,6 +1,6 @@
 import { Outlet, NavLink } from 'react-router-dom';
 import { useState } from 'react';
-import { LayoutDashboard, Users, UserPlus, FileText, DollarSign, BarChart3, Settings, Menu, X, LogOut, ChevronDown } from 'lucide-react';
+import { LayoutDashboard, Users, FileText, DollarSign, BarChart3, Settings, Menu, X, LogOut, ChevronDown } from 'lucide-react';
 import { Button } from './ui/Button';
 import { useAuth } from '../context/AuthContext';
 

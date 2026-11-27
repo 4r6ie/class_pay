@@ -6,23 +6,12 @@ import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { Modal, ConfirmDialog } from '../components/ui/Modal';
 import { formatCurrency, parseCurrency } from '../utils/formatters';
-import { Plus, Edit, Eye, Archive, Loader2, Trash2 } from 'lucide-react';
+import { Plus, Edit, Eye, Archive, Loader2, Trash2, AlertCircle } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useActivities } from '@/hooks/useActivities';
-
-interface Activity {
-  id: string;
-  name: string;
-  description: string | null;
-  default_amount_due: number;
-  deadline: string | null;
-  is_active: boolean;
-  is_archived: boolean;
-  created_at: string;
-  updated_at: string;
-}
+import type { CollectionActivity } from '@/types';
 
 const activitySchema = z.object({
   name: z.string().min(1, 'Activity name is required'),
@@ -35,13 +24,13 @@ const activitySchema = z.object({
 type ActivityForm = z.infer<typeof activitySchema>;
 
 export function ActivitiesPage() {
-  const { activities, loading, fetchActivities, createActivity, updateActivity, archiveActivity, deleteActivity } = useActivities();
+  const { activities, loading, error, fetchActivities, createActivity, updateActivity, archiveActivity, deleteActivity } = useActivities();
   const [showArchived, setShowArchived] = useState(false);
   const [creatingActivity, setCreatingActivity] = useState(false);
-  const [editingActivity, setEditingActivity] = useState<Activity | null>(null);
-  const [viewingActivity, setViewingActivity] = useState<Activity | null>(null);
-  const [archivingActivity, setArchivingActivity] = useState<Activity | null>(null);
-  const [deletingActivity, setDeletingActivity] = useState<Activity | null>(null);
+  const [editingActivity, setEditingActivity] = useState<CollectionActivity | null>(null);
+  const [viewingActivity, setViewingActivity] = useState<CollectionActivity | null>(null);
+  const [archivingActivity, setArchivingActivity] = useState<CollectionActivity | null>(null);
+  const [deletingActivity, setDeletingActivity] = useState<CollectionActivity | null>(null);
 
   const createForm = useForm<ActivityForm>({
     resolver: zodResolver(activitySchema),
@@ -81,7 +70,7 @@ export function ActivitiesPage() {
     }
   };
 
-  const handleEdit = (activity: Activity) => {
+  const handleEdit = (activity: CollectionActivity) => {
     editForm.reset({
       name: activity.name,
       description: activity.description || '',
@@ -138,7 +127,7 @@ export function ActivitiesPage() {
     }
   };
 
-  const handleView = (activity: Activity) => {
+  const handleView = (activity: CollectionActivity) => {
     setViewingActivity(activity);
   };
 
@@ -155,6 +144,16 @@ export function ActivitiesPage() {
           Create Activity
         </Button>
       </div>
+
+      {error && (
+        <div
+          className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"
+          role="alert"
+        >
+          <AlertCircle className="h-5 w-5 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* Filter */}
       <div className="flex items-center gap-3">

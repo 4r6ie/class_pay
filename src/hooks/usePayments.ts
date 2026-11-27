@@ -1,19 +1,32 @@
-import { useState, useCallback } from 'react';
-import { paymentsService } from '@/services/payments';
-import { calculatePaymentStatus, type Payment, type StudentDue } from '@/types';
+import { useCallback, useState } from 'react';
+import {
+  paymentsService,
+  type CreatePaymentData,
+  type PaymentFilters,
+  type StudentDueFilters,
+  type UpdatePaymentData,
+} from '@/services/payments';
+import type { PaymentWithRelations, StudentDueWithRelations } from '@/types';
+
+interface ReversePaymentInput {
+  paymentId: string;
+  reason: string;
+  reversedBy: string;
+}
 
 export function usePayments() {
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [studentDues, setStudentDues] = useState<StudentDue[]>([]);
+  const [payments, setPayments] = useState<PaymentWithRelations[]>([]);
+  const [studentDues, setStudentDues] = useState<StudentDueWithRelations[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchStudentDues = useCallback(async (filters?: any) => {
+  const fetchStudentDues = useCallback(async (filters: StudentDueFilters = {}) => {
     setLoading(true);
     setError(null);
+
     try {
-      const { data, error } = await paymentsService.getStudentDues(filters);
-      if (error) throw error;
+      const { data, error: serviceError } = await paymentsService.getStudentDues(filters);
+      if (serviceError) throw serviceError;
       setStudentDues(data || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch student dues');
@@ -22,12 +35,13 @@ export function usePayments() {
     }
   }, []);
 
-  const fetchPayments = useCallback(async (filters?: any) => {
+  const fetchPayments = useCallback(async (filters: PaymentFilters = {}) => {
     setLoading(true);
     setError(null);
+
     try {
-      const { data, error } = await paymentsService.getPayments(filters);
-      if (error) throw error;
+      const { data, error: serviceError } = await paymentsService.getPayments(filters);
+      if (serviceError) throw serviceError;
       setPayments(data || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch payments');
@@ -36,49 +50,71 @@ export function usePayments() {
     }
   }, []);
 
-  const recordPayment = useCallback(async (data: any) => {
+  const recordPayment = useCallback(async (data: CreatePaymentData) => {
+    setError(null);
+
     try {
-      const { data: newPayment, error } = await paymentsService.recordPayment(data);
-      if (error) throw error;
+      const { data: newPayment, error: serviceError } =
+        await paymentsService.recordPayment(data);
+      if (serviceError) throw serviceError;
       if (newPayment) setPayments((prev) => [newPayment, ...prev]);
-      return { data: newPayment, error };
+      return { data: newPayment, error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to record payment');
-      setError(e.message);
-      return { data: null, error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to record payment');
+      setError(normalized.message);
+      return { data: null, error: normalized };
     }
   }, []);
 
-  const updatePayment = useCallback(async (id: string, updates: any) => {
+  const updatePayment = useCallback(async (id: string, updates: UpdatePaymentData) => {
+    setError(null);
+
     try {
-      const { data, error } = await paymentsService.updatePayment(id, updates);
-      if (error) throw error;
+      const { data, error: serviceError } = await paymentsService.updatePayment(id, updates);
+      if (serviceError) throw serviceError;
       if (data) {
-        setPayments((prev) => prev.map((p) => (p.id === id ? data : p)));
+        setPayments((prev) => prev.map((payment) => (payment.id === id ? data : payment)));
       }
-      return { data, error };
+      return { data, error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to update payment');
-      setError(e.message);
-      return { data: null, error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to update payment');
+      setError(normalized.message);
+      return { data: null, error: normalized };
     }
   }, []);
 
-  const reversePayment = useCallback(async ({ paymentId, reason, reversedBy }: { paymentId: string; reason: string; reversedBy: string }) => {
-    try {
-      const { error } = await paymentsService.reversePayment({ paymentId, reason, reversedBy });
-      if (error) throw error;
-      return { error: null };
-    } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to reverse payment');
-      setError(e.message);
-      return { error: e };
-    }
-  }, []);
+  const reversePayment = useCallback(
+    async ({ paymentId, reason, reversedBy }: ReversePaymentInput) => {
+      setError(null);
 
-  const calculateStatus = useCallback(
-    (amountDue: number, amountPaid: number, isExempt: boolean): PaymentStatus => {
-      return calculatePaymentStatus(amountDue, amountPaid, isExempt);
+      try {
+        const { error: serviceError } = await paymentsService.reversePayment({
+          paymentId,
+          reason,
+          reversedBy,
+        });
+        if (serviceError) throw serviceError;
+
+        const reversedAt = new Date().toISOString();
+        setPayments((prev) =>
+          prev.map((payment) =>
+            payment.id === paymentId
+              ? {
+                  ...payment,
+                  is_reversed: true,
+                  reversed_at: reversedAt,
+                  reversal_reason: reason,
+                }
+              : payment
+          )
+        );
+
+        return { error: null };
+      } catch (err) {
+        const normalized = err instanceof Error ? err : new Error('Failed to reverse payment');
+        setError(normalized.message);
+        return { error: normalized };
+      }
     },
     []
   );
@@ -93,6 +129,5 @@ export function usePayments() {
     recordPayment,
     updatePayment,
     reversePayment,
-    calculateStatus,
   };
 }

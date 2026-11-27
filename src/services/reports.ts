@@ -1,5 +1,11 @@
 import { supabase } from '@/lib/supabase';
-import type { Student, CollectionActivity, StudentDue, Payment } from '@/types';
+import type {
+  CollectionActivity,
+  PaymentWithRelations,
+  Student,
+  StudentDueWithRelations,
+} from '@/types';
+import { calculateCollectionSummary } from '@/utils/payments';
 
 export interface ReportFilters {
   dateFrom: string;
@@ -10,13 +16,14 @@ export interface ReportFilters {
 export interface ReportData {
   students: Student[];
   activities: CollectionActivity[];
-  student_dues: (StudentDue & { student: Student; activity: CollectionActivity })[];
-  payments: (Payment & { student_due: any })[];
+  student_dues: StudentDueWithRelations[];
+  payments: PaymentWithRelations[];
 }
 
 export interface SummaryReport {
   totalExpected: number;
   totalCollected: number;
+  totalOutstanding: number;
   fullyPaid: number;
   partiallyPaid: number;
   unpaid: number;
@@ -36,12 +43,7 @@ export class ReportsService {
       studentQuery = studentQuery.eq('classification', classificationFilter);
     }
 
-    const [
-      { data: students },
-      { data: activities },
-      { data: studentDues },
-      { data: payments },
-    ] = await Promise.all([
+    const [studentsResult, activitiesResult, duesResult, paymentsResult] = await Promise.all([
       studentQuery,
       supabase.from('collection_activities').select('*').eq('is_archived', false),
       supabase
@@ -49,80 +51,59 @@ export class ReportsService {
         .select('*, student:students(*), activity:collection_activities(*)'),
       supabase
         .from('payments')
-        .select('*, student_due:student_dues(student:students(*), activity:collection_activities(*))')
+        .select(
+          '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
+        )
         .gte('payment_date', dateFrom)
         .lte('payment_date', dateTo)
         .order('payment_date', { ascending: false }),
     ]);
 
+    const error =
+      studentsResult.error ||
+      activitiesResult.error ||
+      duesResult.error ||
+      paymentsResult.error ||
+      null;
+
     return {
       data: {
-        students: (students || []) as Student[],
-        activities: (activities || []) as CollectionActivity[],
-        student_dues: (studentDues || []) as ReportData['student_dues'],
-        payments: (payments || []) as ReportData['payments'],
+        students: (studentsResult.data || []) as Student[],
+        activities: (activitiesResult.data || []) as CollectionActivity[],
+        student_dues: (duesResult.data || []) as StudentDueWithRelations[],
+        payments: (paymentsResult.data || []) as PaymentWithRelations[],
       },
-      error: null,
+      error,
     };
   }
 
   generateSummaryReport(reportData: ReportData): SummaryReport {
-    const { student_dues, payments } = reportData;
-
-    let totalExpected = 0;
-    let totalCollected = 0;
-    let fullyPaid = 0;
-    let partiallyPaid = 0;
-    let unpaid = 0;
-    let exempt = 0;
-
-    student_dues.forEach((due) => {
-      if (due.is_exempt) {
-        exempt++;
-        return;
-      }
-
-      totalExpected += due.amount_due;
-      const duePayments = payments.filter((p) => p.student_due_id === due.id);
-      const amountPaid = duePayments.reduce((sum, p) => sum + p.amount, 0);
-      totalCollected += amountPaid;
-
-      if (amountPaid <= 0) {
-        unpaid++;
-      } else if (amountPaid >= due.amount_due) {
-        fullyPaid++;
-      } else {
-        partiallyPaid++;
-      }
-    });
+    const summary = calculateCollectionSummary(
+      reportData.student_dues,
+      reportData.payments
+    );
 
     return {
-      totalExpected,
-      totalCollected,
-      fullyPaid,
-      partiallyPaid,
-      unpaid,
-      exempt,
+      totalExpected: summary.totalExpected,
+      totalCollected: summary.totalCollected,
+      totalOutstanding: summary.totalOutstanding,
+      fullyPaid: summary.fullyPaid,
+      partiallyPaid: summary.partiallyPaid,
+      unpaid: summary.unpaid,
+      exempt: summary.exempt,
     };
   }
 
-  exportToCSV(data: any[], filename: string) {
+  exportToCSV(data: Array<Record<string, unknown>>, filename: string) {
     if (data.length === 0) return;
 
     const headers = Object.keys(data[0]);
     const csvRows = [
-      headers.join(','),
-      ...data.map((row) =>
-        headers
-          .map((h) => {
-            const cell = row[h];
-            return typeof cell === 'string' && cell.includes(',') ? `"${cell}"` : cell;
-          })
-          .join(',')
-      ),
+      headers.map(escapeCsvCell).join(','),
+      ...data.map((row) => headers.map((header) => escapeCsvCell(row[header])).join(',')),
     ];
 
-    const csvContent = csvRows.join('\n');
+    const csvContent = `\uFEFF${csvRows.join('\r\n')}`;
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -132,7 +113,21 @@ export class ReportsService {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
+}
+
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '""';
+
+  let text = String(value);
+
+  // Prevent spreadsheet formula injection when opening exported CSV files.
+  if (/^[=+\-@]/.test(text)) {
+    text = `'${text}`;
+  }
+
+  return `"${text.replace(/"/g, '""')}"`;
 }
 
 export const reportsService = new ReportsService();

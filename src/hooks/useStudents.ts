@@ -1,5 +1,10 @@
-import { useState, useCallback } from 'react';
-import { studentsService } from '@/services/students';
+import { useCallback, useState } from 'react';
+import {
+  studentsService,
+  type CreateStudentData,
+  type StudentFilters,
+  type UpdateStudentData,
+} from '@/services/students';
 import type { Student } from '@/types';
 
 export function useStudents() {
@@ -7,12 +12,13 @@ export function useStudents() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchStudents = useCallback(async (filters?: any) => {
+  const fetchStudents = useCallback(async (filters: StudentFilters = {}) => {
     setLoading(true);
     setError(null);
+
     try {
-      const { data, error } = await studentsService.getStudents(filters);
-      if (error) throw error;
+      const { data, error: serviceError } = await studentsService.getStudents(filters);
+      if (serviceError) throw serviceError;
       setStudents(data || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch students');
@@ -21,59 +27,68 @@ export function useStudents() {
     }
   }, []);
 
-  const createStudent = useCallback(async (data: any) => {
+  const createStudent = useCallback(async (data: CreateStudentData) => {
+    setError(null);
+
     try {
-      const { data: newStudent, error } = await studentsService.createStudent(data);
-      if (error) throw error;
+      const { data: newStudent, error: serviceError } =
+        await studentsService.createStudent(data);
+      if (serviceError) throw serviceError;
       if (newStudent) setStudents((prev) => [...prev, newStudent]);
-      return { data: newStudent, error };
+      return { data: newStudent, error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to create student');
-      setError(e.message);
-      return { data: null, error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to create student');
+      setError(normalized.message);
+      return { data: null, error: normalized };
     }
   }, []);
 
-  const updateStudent = useCallback(async (id: string, updates: any) => {
+  const updateStudent = useCallback(async (id: string, updates: UpdateStudentData) => {
+    setError(null);
+
     try {
-      const { data, error } = await studentsService.updateStudent(id, updates);
-      if (error) throw error;
+      const { data, error: serviceError } = await studentsService.updateStudent(id, updates);
+      if (serviceError) throw serviceError;
       if (data) {
-        setStudents((prev) => prev.map((s) => (s.id === id ? data : s)));
+        setStudents((prev) => prev.map((student) => (student.id === id ? data : student)));
       }
-      return { data, error };
+      return { data, error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to update student');
-      setError(e.message);
-      return { data: null, error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to update student');
+      setError(normalized.message);
+      return { data: null, error: normalized };
     }
   }, []);
 
   const archiveStudent = useCallback(async (id: string) => {
+    setError(null);
+
     try {
-      const { data, error } = await studentsService.archiveStudent(id);
-      if (error) throw error;
+      const { data, error: serviceError } = await studentsService.archiveStudent(id);
+      if (serviceError) throw serviceError;
       if (data) {
-        setStudents((prev) => prev.map((s) => (s.id === id ? data : s)));
+        setStudents((prev) => prev.map((student) => (student.id === id ? data : student)));
       }
-      return { data, error };
+      return { data, error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to archive student');
-      setError(e.message);
-      return { data: null, error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to archive student');
+      setError(normalized.message);
+      return { data: null, error: normalized };
     }
   }, []);
 
   const deleteStudent = useCallback(async (id: string) => {
+    setError(null);
+
     try {
-      const { error } = await studentsService.deleteStudent(id);
-      if (error) throw error;
-      setStudents((prev) => prev.filter((s) => s.id !== id));
+      const { error: serviceError } = await studentsService.deleteStudent(id);
+      if (serviceError) throw serviceError;
+      setStudents((prev) => prev.filter((student) => student.id !== id));
       return { error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to delete student');
-      setError(e.message);
-      return { error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to delete student');
+      setError(normalized.message);
+      return { error: normalized };
     }
   }, []);
 

@@ -1,5 +1,10 @@
-import { useState, useCallback } from 'react';
-import { activitiesService } from '@/services/activities';
+import { useCallback, useState } from 'react';
+import {
+  activitiesService,
+  type ActivityFilters,
+  type CreateActivityData,
+  type UpdateActivityData,
+} from '@/services/activities';
 import type { CollectionActivity } from '@/types';
 
 export function useActivities() {
@@ -7,12 +12,13 @@ export function useActivities() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchActivities = useCallback(async (filters?: any) => {
+  const fetchActivities = useCallback(async (filters: ActivityFilters = {}) => {
     setLoading(true);
     setError(null);
+
     try {
-      const { data, error } = await activitiesService.getActivities(filters);
-      if (error) throw error;
+      const { data, error: serviceError } = await activitiesService.getActivities(filters);
+      if (serviceError) throw serviceError;
       setActivities(data || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch activities');
@@ -21,59 +27,68 @@ export function useActivities() {
     }
   }, []);
 
-  const createActivity = useCallback(async (data: any) => {
+  const createActivity = useCallback(async (data: CreateActivityData) => {
+    setError(null);
+
     try {
-      const { data: newActivity, error } = await activitiesService.createActivity(data);
-      if (error) throw error;
+      const { data: newActivity, error: serviceError } =
+        await activitiesService.createActivity(data);
+      if (serviceError) throw serviceError;
       if (newActivity) setActivities((prev) => [newActivity, ...prev]);
-      return { data: newActivity, error };
+      return { data: newActivity, error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to create activity');
-      setError(e.message);
-      return { data: null, error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to create activity');
+      setError(normalized.message);
+      return { data: null, error: normalized };
     }
   }, []);
 
-  const updateActivity = useCallback(async (id: string, updates: any) => {
+  const updateActivity = useCallback(async (id: string, updates: UpdateActivityData) => {
+    setError(null);
+
     try {
-      const { data, error } = await activitiesService.updateActivity(id, updates);
-      if (error) throw error;
+      const { data, error: serviceError } = await activitiesService.updateActivity(id, updates);
+      if (serviceError) throw serviceError;
       if (data) {
-        setActivities((prev) => prev.map((a) => (a.id === id ? data : a)));
+        setActivities((prev) => prev.map((activity) => (activity.id === id ? data : activity)));
       }
-      return { data, error };
+      return { data, error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to update activity');
-      setError(e.message);
-      return { data: null, error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to update activity');
+      setError(normalized.message);
+      return { data: null, error: normalized };
     }
   }, []);
 
   const archiveActivity = useCallback(async (id: string) => {
+    setError(null);
+
     try {
-      const { data, error } = await activitiesService.archiveActivity(id);
-      if (error) throw error;
+      const { data, error: serviceError } = await activitiesService.archiveActivity(id);
+      if (serviceError) throw serviceError;
       if (data) {
-        setActivities((prev) => prev.map((a) => (a.id === id ? data : a)));
+        setActivities((prev) => prev.map((activity) => (activity.id === id ? data : activity)));
       }
-      return { data, error };
+      return { data, error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to archive activity');
-      setError(e.message);
-      return { data: null, error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to archive activity');
+      setError(normalized.message);
+      return { data: null, error: normalized };
     }
   }, []);
 
   const deleteActivity = useCallback(async (id: string) => {
+    setError(null);
+
     try {
-      const { error } = await activitiesService.deleteActivity(id);
-      if (error) throw error;
-      setActivities((prev) => prev.filter((a) => a.id !== id));
+      const { error: serviceError } = await activitiesService.deleteActivity(id);
+      if (serviceError) throw serviceError;
+      setActivities((prev) => prev.filter((activity) => activity.id !== id));
       return { error: null };
     } catch (err) {
-      const e = err instanceof Error ? err : new Error('Failed to delete activity');
-      setError(e.message);
-      return { error: e };
+      const normalized = err instanceof Error ? err : new Error('Failed to delete activity');
+      setError(normalized.message);
+      return { error: normalized };
     }
   }, []);
 

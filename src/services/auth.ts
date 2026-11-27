@@ -1,3 +1,4 @@
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import type { UserProfile } from '@/types';
 
@@ -11,6 +12,8 @@ export interface SignUpData {
   password: string;
   fullName: string;
 }
+
+export type ProfileUpdates = Pick<UserProfile, 'full_name'>;
 
 export class AuthService {
   async signIn({ email, password }: SignInCredentials) {
@@ -49,10 +52,14 @@ export class AuthService {
     return { data: data as UserProfile | null, error };
   }
 
-  async updateProfile(userId: string, updates: Partial<UserProfile>) {
+  /**
+   * Only profile fields that are safe for a user to change are accepted here.
+   * Role changes are intentionally excluded; they are managed by an admin.
+   */
+  async updateProfile(userId: string, updates: Partial<ProfileUpdates>) {
     const { error } = await supabase
       .from('profiles')
-      .update(updates)
+      .update({ full_name: updates.full_name })
       .eq('id', userId);
     return { error: error ? new Error(error.message) : null };
   }
@@ -62,13 +69,34 @@ export class AuthService {
     return { error: error ? new Error(error.message) : null };
   }
 
-  onAuthStateChange(callback: (event: string, session: any) => void) {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(callback);
+  /**
+   * Verifies the current password before setting a new one. Supabase's
+   * updateUser call alone does not require the existing password.
+   */
+  async changePassword(email: string, currentPassword: string, newPassword: string) {
+    const { error: verifyError } = await supabase.auth.signInWithPassword({
+      email,
+      password: currentPassword,
+    });
+
+    if (verifyError) {
+      return { error: new Error('Current password is incorrect') };
+    }
+
+    return this.updatePassword(newPassword);
+  }
+
+  onAuthStateChange(callback: (event: AuthChangeEvent, session: Session | null) => void) {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(callback);
     return () => subscription.unsubscribe();
   }
 
   async getSession() {
-    const { data: { session } } = await supabase.auth.getSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
     return session;
   }
 }

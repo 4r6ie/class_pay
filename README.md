@@ -1,186 +1,216 @@
 # ClassPay - Class Payment Tracker
 
-A responsive web application for tracking class payments and contributions. Built with React, TypeScript, Tailwind CSS, and Supabase.
+A responsive web application for tracking class payments and contributions. Built with React, TypeScript, Vite, Tailwind CSS, and Supabase.
+
+> **Current status:** Phase 0 (build recovery and architecture cleanup) is complete. The application builds and the existing test suite passes. Student-dues generation, role-aware UI enforcement, atomic payment reversals, and PWA support are planned for later phases. See [Known limitations](#known-limitations).
 
 ## Features
 
-- **Student Management**: Manage 41 preloaded regular students + unlimited irregular students
-- **Collection Activities**: Create unlimited payment activities with custom amounts per student
-- **Payment Recording**: Record full/partial payments with multiple methods (Cash, GCash, Bank Transfer)
-- **Audit Trail**: Payment corrections with full history preservation
-- **Reports**: Export CSV reports for summaries, students, activities, transactions
-- **Responsive Design**: Works on mobile phones and desktop browsers
-- **Secure**: Supabase Auth with Row Level Security
+- **Authentication**: Supabase email/password sign-in, sign-up, password reset, and profile management.
+- **Dashboard**: Student counts, active activities, expected/collected/outstanding totals, payment-status breakdown, collection progress charts, and recent transactions.
+- **Student Management**: Add, edit, search, filter, view, and archive regular or irregular students.
+- **Collection Activities**: Create, edit, archive, and permanently delete collection activities with default amounts and deadlines.
+- **Payment Recording**: Record full or partial payments against existing student dues using Cash, GCash, Bank Transfer, or Other. Overpayments require confirmation.
+- **Payment Corrections**: Edit recorded payments and reverse them with a reason. Reversed payments are preserved as audit records and excluded from balances and collection totals.
+- **Reports**: Collection summary, student payments, activity progress, transaction history, unpaid students, and partial payments. CSV export and print views are available.
+- **Data Management**: Export a JSON backup and import a previous backup.
+- **Responsive UI**: Mobile-first layout with a collapsible sidebar and responsive tables.
+- **Security**: Supabase Auth and Row Level Security (RLS) on all financial and master-data tables.
 
-## Tech Stack
+## Technology Stack
 
-- **Frontend**: React 18 + TypeScript + Vite
-- **Styling**: Tailwind CSS
-- **Backend**: Supabase (PostgreSQL + Auth + Real-time)
-- **Charts**: Recharts
-- **Forms**: React Hook Form + Zod
-- **Routing**: React Router v6
-- **Testing**: Vitest + React Testing Library
+| Layer | Technology |
+|---|---|
+| UI | React 19.3, TypeScript ~6.0 |
+| Build | Vite 8.3 |
+| Styling | Tailwind CSS 4.3 |
+| Routing | React Router 7.18 |
+| Forms | React Hook Form 7.90 + Zod 4.6 |
+| Charts | Recharts 3.10 |
+| Dates | date-fns 4.4 |
+| Backend | Supabase (PostgreSQL, Auth, Row Level Security) |
+| Testing | Vitest 5.0 + React Testing Library |
 
 ## Prerequisites
 
-- Node.js 18+ and npm
-- Supabase account (free tier works)
+- Node.js 20+ and npm
+- A Supabase project (the free tier works)
 - Git
 
 ## Quick Start
 
-### 1. Clone and Install
+### 1. Install dependencies
 
 ```bash
-cd classpay
 npm install
 ```
 
-### 2. Set Up Supabase
+### 2. Configure environment variables
 
-1. Create a new project at [supabase.com](https://supabase.com)
-2. Go to Settings → API and copy:
-   - Project URL
-   - Anon (public) key
-3. Copy `.env.example` to `.env` and fill in your values:
+Copy `.env.example` to `.env` and fill in the values from your Supabase project:
 
 ```bash
 cp .env.example .env
-# Edit .env with your Supabase credentials
 ```
 
-### 3. Run Database Migrations
+```env
+VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+VITE_SUPABASE_ANON_KEY=your-anon-key-here
+```
 
-1. In Supabase Dashboard, go to SQL Editor
-2. Run the migration files in order:
-   - `supabase/migrations/20240101000000_initial_schema.sql`
-   - `supabase/migrations/20240101000001_seed_regular_students.sql`
+**Never commit `.env`.** It is ignored by Git. Only the public anon key belongs in the frontend; never put the Supabase service-role key in a `VITE_*` variable or in this repository.
 
-### 4. Configure Authentication
+### 3. Run the database migrations
 
-1. In Supabase Dashboard, go to Authentication → Settings
-2. Enable Email provider
-3. Optionally configure email templates
-4. For first admin user, sign up through the app, then in Supabase Dashboard:
-   - Go to Authentication → Users
-   - Find your user and edit `raw_user_meta_data` to add `"role": "admin"`
+In the Supabase Dashboard, open the SQL Editor and run these files in order:
 
-### 5. Start Development Server
+1. `supabase/migrations/20240101000000_initial_schema.sql`
+2. `supabase/migrations/20240101000001_seed_regular_students.sql`
+3. `supabase/migrations/20240101000002_tighten_rls_and_payment_reversal.sql`
+
+The seed migration inserts the 41 regular students and uses `ON CONFLICT DO NOTHING` to avoid duplicates.
+
+### 4. Configure authentication
+
+1. In Supabase, go to **Authentication → Providers** and enable the Email provider.
+2. Sign up through the app, then promote the first administrator in the SQL Editor:
+
+```sql
+UPDATE public.profiles
+SET role = 'admin'
+WHERE email = 'your-admin-email@example.com';
+```
+
+The `handle_new_user` trigger creates every new profile with the `mayor` role. Editing `raw_user_meta_data` does **not** change the profile role.
+
+> **Production recommendation:** disable public sign-ups in **Authentication → Settings** and create users from the Supabase Dashboard. RLS currently grants any authenticated user read access to class financial data, so unrestricted public registration is not appropriate for production.
+
+### 5. Start the development server
 
 ```bash
 npm run dev
 ```
 
-Open http://localhost:5173 in your browser.
+Open http://localhost:5173.
 
 ## Project Structure
 
-```
+```text
 classpay/
-├── public/                 # Static assets
+├── public/                       # Static assets
 ├── src/
-│   ├── components/         # React components
-│   │   ├── ui/            # Reusable UI components
-│   │   ├── Layout.tsx     # Main layout with navigation
-│   │   └── ProtectedRoute.tsx
-│   ├── context/           # React context providers
-│   │   └── AuthContext.tsx
-│   ├── hooks/             # Custom React hooks
-│   ├── lib/               # Library configurations
-│   │   └── supabase.ts    # Supabase client + types
-│   ├── pages/             # Page components
-│   │   ├── LoginPage.tsx
-│   │   ├── DashboardPage.tsx
-│   │   ├── StudentsPage.tsx
-│   │   ├── IrregularStudentsPage.tsx
+│   ├── assets/                   # Images used by the app
+│   ├── components/
+│   │   ├── ui/                   # Reusable Button, Card, Input, Modal, Table
+│   │   ├── Layout.tsx            # Responsive app shell and navigation
+│   │   └── ProtectedRoute.tsx    # Auth guard
+│   ├── context/
+│   │   └── AuthContext.tsx       # Authentication and profile context
+│   ├── hooks/
+│   │   ├── useActivities.ts
+│   │   ├── useAuth.ts
+│   │   ├── useDashboard.ts
+│   │   ├── usePayments.ts
+│   │   ├── useReports.ts
+│   │   └── useStudents.ts
+│   ├── lib/
+│   │   └── supabase.ts           # Supabase client and database types
+│   ├── pages/
 │   │   ├── ActivitiesPage.tsx
+│   │   ├── DashboardPage.tsx
+│   │   ├── ForgotPasswordPage.tsx
+│   │   ├── LoginPage.tsx
 │   │   ├── PaymentsPage.tsx
 │   │   ├── ReportsPage.tsx
-│   │   └── SettingsPage.tsx
-│   ├── services/          # Business logic services
-│   ├── types/             # TypeScript type definitions
-│   ├── utils/             # Utility functions
-│   ├── App.tsx            # Main app with routing
-│   ├── main.tsx           # Entry point
-│   └── index.css          # Global styles + Tailwind
+│   │   ├── SettingsPage.tsx
+│   │   ├── SignUpPage.tsx
+│   │   └── StudentsPage.tsx
+│   ├── services/
+│   │   ├── activities.ts
+│   │   ├── auth.ts
+│   │   ├── backup.ts
+│   │   ├── dashboard.ts
+│   │   ├── payments.ts
+│   │   ├── reports.ts
+│   │   └── students.ts
+│   ├── test/                     # Vitest setup and test declarations
+│   ├── types/
+│   │   └── index.ts              # Central TypeScript definitions
+│   ├── utils/
+│   │   ├── formatters.ts         # Currency, date, and display helpers
+│   │   └── payments.ts           # Central payment and balance calculations
+│   ├── App.tsx
+│   ├── index.css
+│   └── main.tsx
 ├── supabase/
-│   └── migrations/        # Database migration files
-├── .env.example           # Environment variables template
-├── tailwind.config.js     # Tailwind configuration
-├── tsconfig.json          # TypeScript configuration
-├── vite.config.ts         # Vite configuration
-└── package.json
+│   └── migrations/
+├── .env.example
+├── index.html
+├── package.json
+├── tailwind.config.js
+├── tsconfig.json
+├── vite.config.ts
+└── vitest.config.ts
 ```
+
+### Architecture rules
+
+- Pages do not query Supabase directly.
+- Database operations live in `src/services/`.
+- Hooks call services and manage loading, error, and local state.
+- Payment, balance, and collection-total calculations live in `src/utils/payments.ts`.
+- Shared TypeScript types live in `src/types/index.ts`.
 
 ## Database Schema
 
-The application uses the following main tables:
+- **profiles** — User profiles extending `auth.users`, with `admin` and `mayor` roles.
+- **students** — Student records, classification (`regular` / `irregular`), and archive flag.
+- **collection_activities** — Payment activities, default amount due, deadline, active/archive flags.
+- **student_dues** — Links a student to an activity with a custom amount due or exemption.
+- **payments** — Payment transactions in centavos, with method, reference, date, and reversal fields.
+- **payment_reversals** — Audit records for reversed payments.
+- **audit_logs** — General insert/update/delete audit trail.
 
-- **profiles** - User profiles (extends auth.users)
-- **students** - Student records (regular/irregular classification)
-- **collection_activities** - Payment activities/collections
-- **student_dues** - Junction table linking students to activities with custom amounts/exemptions
-- **payments** - Payment transactions
-- **payment_reversals** - Audit trail for payment corrections
-- **audit_logs** - General audit logging
+All tables have Row Level Security enabled.
 
-All tables have Row Level Security (RLS) policies restricting access to authenticated users.
+### Roles
 
-## Deployment
+- **admin** — Full write access to students, activities, dues, and payments.
+- **mayor** — Read access, plus the ability to insert new payments. Updating or deleting payments is admin-only under the current RLS policies.
 
-### Deploy to Vercel
+The UI does not yet hide admin-only actions from mayors; this is tracked for the security phase.
 
-1. Push your code to GitHub
-2. Import project in Vercel
-3. Add environment variables:
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_ANON_KEY`
-4. Deploy
+## Available Scripts
 
-### Deploy to Netlify
+```bash
+npm run dev          # Start the Vite development server
+npm run build        # Type-check and build for production
+npm run preview      # Preview the production build
+npm run lint         # Run ESLint
+npm test             # Run all tests once
+npm run test:watch   # Run tests in watch mode
+npm run test:coverage
+```
 
-1. Connect your GitHub repository
-2. Build command: `npm run build`
-3. Publish directory: `dist`
-4. Add environment variables
+## Testing
 
-### Supabase Production Checklist
+The current suite covers currency/date formatting and the centralized payment calculations, including:
 
-- [ ] Enable Point-in-Time Recovery (PITR) in Database settings
-- [ ] Configure custom SMTP for authentication emails
-- [ ] Set up custom domain in Supabase Auth settings
-- [ ] Review and tighten RLS policies if needed
-- [ ] Enable database backups in Supabase Dashboard
+- Reversed payments are excluded from balances.
+- Unpaid, partial, paid, and exempt statuses.
+- Expected, collected, outstanding, and status-count summaries.
+- Overpayment handling.
 
-## Using on Mobile and Desktop
+Run the suite with:
 
-After deployment, the app works on any device with a web browser:
+```bash
+npm test
+```
 
-1. **Desktop**: Open the deployed URL in Chrome/Firefox/Edge
-2. **Mobile**: Open the same URL in Safari/Chrome mobile
-3. **Sync**: Data is stored in Supabase, so changes sync automatically across devices
-4. **Offline**: The app requires internet connection (no offline mode)
+## Reports and CSV Export
 
-## Backup and Recovery
+Reports are available from the **Reports** page:
 
-### Automated (Supabase)
-- Daily backups with 7-day retention (Pro plan)
-- Point-in-time recovery available
-
-### Manual Export
-1. Go to Settings → Data Management
-2. Click "Export All Data" to download JSON backup
-3. Store backup securely
-
-### Restore from Backup
-1. Go to Settings → Data Management
-2. Select backup JSON file
-3. Click "Import Data" (⚠️ overwrites existing data)
-
-## CSV Export
-
-Reports can be exported as CSV from the Reports page:
 - Collection Summary
 - Student Payment Report
 - Activity Progress Report
@@ -188,54 +218,96 @@ Reports can be exported as CSV from the Reports page:
 - Unpaid Students Report
 - Partial Payments Report
 
+CSV exports escape quotes and newlines and prefix formula-like values to reduce spreadsheet injection risk. Reversed payments are excluded from collection totals and transaction exports.
+
+## Backup and Restore
+
+### Export
+
+Go to **Settings → Data Management → Export All Data**. The JSON backup includes students, activities, student dues, payments, and payment reversals.
+
+### Import
+
+Select a backup JSON file and choose **Import Data**. The import validates the file structure and upserts records in dependency order. A failed step stops the import and reports which table failed; the current import is not a single database transaction, so keep a fresh backup before importing.
+
+## Deployment
+
+### Vercel
+
+1. Push the repository to GitHub.
+2. Import the project in Vercel.
+3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in the project environment variables.
+4. Build command: `npm run build`; output directory: `dist`.
+5. Add a rewrite so client-side routes fall back to `index.html`:
+
+```json
+{ "source": "/(.*)", "destination": "/index.html" }
+```
+
+### Netlify
+
+1. Connect the repository.
+2. Build command: `npm run build`; publish directory: `dist`.
+3. Add the same environment variables.
+4. Add a `_redirects` file in `public/`:
+
+```text
+/*  /index.html  200
+```
+
+### Supabase production checklist
+
+- [ ] Disable public sign-ups or restrict access to approved users.
+- [ ] Promote at least one trusted administrator.
+- [ ] Enable database backups / point-in-time recovery where available.
+- [ ] Configure custom SMTP for authentication emails.
+- [ ] Review RLS policies after the security phase.
+- [ ] Never expose the service-role key in the frontend.
+
+## Known Limitations
+
+These are intentionally **not** claimed as complete:
+
+1. **Student dues are not generated automatically.** Creating a collection activity does not create `student_dues` rows yet. Payments can only be recorded against dues that already exist. This is the next planned feature phase.
+2. **PWA support is not implemented.** There is no web app manifest or service worker yet.
+3. **Role-aware UI is pending.** The database restricts admin writes, but the UI still shows edit/reverse actions to all users. A mayor attempting an admin-only action will receive a database permission error.
+4. **Payment reversal is not atomic.** The payment is marked reversed and the reversal record is inserted in separate requests. A best-effort rollback is attempted if the audit insert fails; a database function will make this transactional in a later phase.
+5. **Public sign-up is enabled by default.** Restrict it in Supabase for production.
+6. **Report filtering needs further work.** Classification filtering currently applies to the student list; dues and payments are not fully scoped to the selected classification/date range.
+
 ## Troubleshooting
 
 ### "Missing Supabase environment variables"
-- Ensure `.env` file exists with correct values
-- Restart dev server after changing `.env`
+
+- Ensure `.env` exists and contains `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+- Restart the dev server after changing `.env`.
 
 ### "Failed to fetch data"
-- Check Supabase project is running
-- Verify RLS policies allow authenticated access
-- Check browser console for detailed errors
 
-### "Authentication not working"
-- Verify email provider is enabled in Supabase
-- Check redirect URLs in Auth settings
-- Clear browser cache/cookies
+- Verify the Supabase project is running.
+- Confirm the migrations have been applied.
+- Check that the signed-in user has the expected role and that RLS policies allow the operation.
+- Inspect the browser console for the underlying Supabase error.
 
-### "Migration errors"
-- Run migrations in order
-- Check for duplicate key conflicts (seed uses ON CONFLICT DO NOTHING)
+### Authentication issues
 
-## Development Commands
+- Verify the Email provider is enabled.
+- Check the redirect URLs in Supabase Auth settings.
+- Clear browser cookies/cache if a stale session persists.
 
-```bash
-npm run dev          # Start development server
-npm run build        # Build for production
-npm run preview      # Preview production build
-npm run lint         # Run ESLint
-npm run test         # Run tests
-npm run test:ui      # Run tests with UI
-```
+### Migration errors
 
-## Testing
+- Run migrations in the order listed above.
+- The seed migration is safe to re-run because it uses `ON CONFLICT DO NOTHING`.
 
-```bash
-# Run all tests
-npm run test
+## Roadmap
 
-# Run tests with coverage
-npm run test -- --coverage
-
-# Run tests in watch mode
-npm run test -- --watch
-```
+- **Phase 0 — Build recovery and architecture cleanup (complete)**: TypeScript/build recovery, centralized types and calculations, service-layer cleanup, Git baseline, documentation.
+- **Phase 1 — Financial integrity and reporting**: Complete report scoping, expanded financial tests, and consistency checks.
+- **Phase 2 — Dues workflow**: Transactional dues generation, student assignment, custom amounts, and exemptions.
+- **Phase 3 — Security**: RLS hardening, role-aware UI, atomic reversals, and sign-up restrictions.
+- **Phase 4 — PWA and UX polish**: Manifest, service worker, offline handling, and mobile refinements.
 
 ## License
 
-MIT License - Feel free to use for personal or educational purposes.
-
-## Support
-
-For issues or questions, please check the troubleshooting section or create an issue in the repository.
+MIT License — free to use for personal or educational purposes.

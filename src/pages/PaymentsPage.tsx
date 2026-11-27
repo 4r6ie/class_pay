@@ -6,16 +6,20 @@ import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
-import { formatCurrency, parseCurrency, calculatePaymentStatus, getStatusLabel } from '../utils/formatters';
-import { Plus, Edit, Eye, Loader2, ArrowLeft, RefreshCw, Filter } from 'lucide-react';
+import {
+  formatCurrency,
+  parseCurrency,
+  getStatusLabel,
+  getTodayDateInputValue,
+} from '../utils/formatters';
+import { calculateDueStatus, getActivePayments, sumPayments } from '../utils/payments';
+import { Plus, Edit, Eye, Loader2, ArrowLeft, RefreshCw, Filter, AlertCircle } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { usePayments } from '@/hooks/usePayments';
 import { useAuth } from '@/hooks/useAuth';
-import type { CollectionActivity, Payment, Student, StudentDue } from '@/types';
-
-
+import type { PaymentWithRelations, Student, StudentDueWithRelations } from '@/types';
 
 const paymentSchema = z.object({
   student_due_id: z.string().min(1, 'Student due is required'),
@@ -28,12 +32,24 @@ const paymentSchema = z.object({
 
 type PaymentForm = z.infer<typeof paymentSchema>;
 
+function emptyPaymentForm(): PaymentForm {
+  return {
+    student_due_id: '',
+    amount: '',
+    payment_method: 'cash',
+    reference_number: '',
+    notes: '',
+    payment_date: getTodayDateInputValue(),
+  };
+}
+
 export function PaymentsPage() {
   const { user } = useAuth();
   const {
     payments,
     studentDues,
     loading: paymentsLoading,
+    error,
     fetchStudentDues,
     fetchPayments,
     recordPayment,
@@ -41,24 +57,18 @@ export function PaymentsPage() {
     reversePayment,
   } = usePayments();
   const [loading, setLoading] = useState(true);
+  const [formError, setFormError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'unpaid' | 'partial' | 'paid' | 'exempt'>('all');
   const [creatingPayment, setCreatingPayment] = useState(false);
-  const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
-  const [viewingPayment, setViewingPayment] = useState<Payment | null>(null);
-  const [reversingPayment, setReversingPayment] = useState<Payment | null>(null);
+  const [editingPayment, setEditingPayment] = useState<PaymentWithRelations | null>(null);
+  const [viewingPayment, setViewingPayment] = useState<PaymentWithRelations | null>(null);
+  const [reversingPayment, setReversingPayment] = useState<PaymentWithRelations | null>(null);
   const [reverseReason, setReverseReason] = useState('');
 
   const createForm = useForm<PaymentForm>({
     resolver: zodResolver(paymentSchema),
-    defaultValues: {
-      student_due_id: '',
-      amount: '',
-      payment_method: 'cash',
-      reference_number: '',
-      notes: '',
-      payment_date: new Date().toISOString().split('T')[0],
-    },
+    defaultValues: emptyPaymentForm(),
   });
 
   const editForm = useForm<PaymentForm>({
@@ -68,44 +78,57 @@ export function PaymentsPage() {
   useEffect(() => {
     let mounted = true;
     const load = async () => {
-      await fetchStudentDues();
-      await fetchPayments();
+      await Promise.all([fetchStudentDues(), fetchPayments()]);
       if (mounted) setLoading(false);
     };
-    load();
+    void load();
     return () => {
       mounted = false;
     };
   }, [fetchStudentDues, fetchPayments]);
 
-  // Calculate payment status for each student due
-  const getStudentDueStatus = (due: StudentDue) => {
-    const duePayments = payments.filter(p => p.student_due_id === due.id && !p.is_reversed);
-    const totalPaid = duePayments.reduce((sum, p) => sum + p.amount, 0);
-    return calculatePaymentStatus(due.amount_due, totalPaid, due.is_exempt);
+  const getStudentDueStatus = (due: StudentDueWithRelations) => {
+    return calculateDueStatus(due, payments);
   };
+
+  const latestPaymentForDue = (dueId: string) => {
+    return payments.find((payment) => payment.student_due_id === dueId);
+  };
+
+  const payableStudentDues = studentDues.filter(
+    (due) => !due.is_exempt && getStudentDueStatus(due).remaining_balance > 0
+  );
 
   const filteredStudentDues = studentDues.filter(due => {
     const status = getStudentDueStatus(due);
     const query = searchQuery.toLowerCase();
-    const studentName = `${due.student?.last_name} ${due.student?.first_name}`.toLowerCase();
+    const studentName = `${due.student?.last_name ?? ''} ${due.student?.first_name ?? ''}`.toLowerCase();
     const activityName = due.activity?.name.toLowerCase() ?? '';
-    
+
     const matchesSearch = studentName.includes(query) || activityName.includes(query);
     const matchesStatus = statusFilter === 'all' || status.status === statusFilter;
-    
+
     return matchesSearch && matchesStatus;
   });
 
+  const activePayments = getActivePayments(payments);
+
   const handleCreate = async (data: PaymentForm) => {
+    setFormError(null);
+
     try {
       const due = studentDues.find(d => d.id === data.student_due_id);
       if (!due) throw new Error('Student due not found');
+      if (due.is_exempt) throw new Error('Exempt dues cannot receive payments');
 
       const amount = parseCurrency(data.amount);
       const status = getStudentDueStatus(due);
-      
-      if (amount > status.remaining_balance && status.remaining_balance > 0) {
+
+      if (status.remaining_balance <= 0) {
+        throw new Error('This due is already fully paid');
+      }
+
+      if (amount > status.remaining_balance) {
         const confirmOverpay = confirm(
           `This payment (${formatCurrency(amount)}) exceeds the remaining balance (${formatCurrency(status.remaining_balance)}). ` +
           `Do you want to proceed with the overpayment?`
@@ -113,7 +136,7 @@ export function PaymentsPage() {
         if (!confirmOverpay) return;
       }
 
-      const { error } = await recordPayment({
+      const { error: recordError } = await recordPayment({
         student_due_id: data.student_due_id,
         amount,
         payment_method: data.payment_method,
@@ -122,24 +145,19 @@ export function PaymentsPage() {
         payment_date: data.payment_date,
       });
 
-      if (error) throw error;
-      createForm.reset({
-        student_due_id: '',
-        amount: '',
-        payment_method: 'cash',
-        reference_number: '',
-        notes: '',
-        payment_date: new Date().toISOString().split('T')[0],
-      });
+      if (recordError) throw recordError;
+      createForm.reset(emptyPaymentForm());
       setCreatingPayment(false);
-      fetchPayments();
+      await fetchPayments();
     } catch (err) {
       console.error('Error creating payment:', err);
-      alert('Failed to record payment');
+      setFormError(err instanceof Error ? err.message : 'Failed to record payment');
     }
   };
 
-  const handleEdit = (payment: Payment) => {
+  const handleEdit = (payment: PaymentWithRelations) => {
+    if (payment.is_reversed) return;
+
     editForm.reset({
       student_due_id: payment.student_due_id,
       amount: formatCurrency(payment.amount),
@@ -148,14 +166,21 @@ export function PaymentsPage() {
       notes: payment.notes || '',
       payment_date: payment.payment_date.split('T')[0],
     });
+    setFormError(null);
     setEditingPayment(payment);
   };
 
   const handleSaveEdit = async (data: PaymentForm) => {
     if (!editingPayment) return;
+    if (editingPayment.is_reversed) {
+      setFormError('Reversed payments cannot be edited');
+      return;
+    }
+
+    setFormError(null);
 
     try {
-      const { error } = await updatePayment(editingPayment.id, {
+      const { error: updateError } = await updatePayment(editingPayment.id, {
         amount: parseCurrency(data.amount),
         payment_method: data.payment_method,
         reference_number: data.reference_number || null,
@@ -163,41 +188,54 @@ export function PaymentsPage() {
         payment_date: data.payment_date,
       });
 
-      if (error) throw error;
+      if (updateError) throw updateError;
       setEditingPayment(null);
-      fetchPayments();
+      await fetchPayments();
     } catch (err) {
       console.error('Error updating payment:', err);
-      alert('Failed to update payment');
+      setFormError(err instanceof Error ? err.message : 'Failed to update payment');
     }
   };
 
   const handleReverse = async () => {
     if (!reversingPayment) return;
+    if (reversingPayment.is_reversed) {
+      setFormError('This payment has already been reversed');
+      return;
+    }
+    if (!reverseReason.trim()) {
+      setFormError('A reason is required to reverse a payment');
+      return;
+    }
+    if (!user?.id) {
+      setFormError('You must be signed in to reverse a payment');
+      return;
+    }
+
+    setFormError(null);
 
     try {
-      const { error } = await reversePayment({
+      const { error: reverseError } = await reversePayment({
         paymentId: reversingPayment.id,
-        reason: reverseReason,
-        reversedBy: user?.id || '',
+        reason: reverseReason.trim(),
+        reversedBy: user.id,
       });
 
-      if (error) throw error;
+      if (reverseError) throw reverseError;
       setReversingPayment(null);
       setReverseReason('');
       await fetchPayments();
     } catch (err) {
       console.error('Error reversing payment:', err);
-      alert('Failed to reverse payment');
+      setFormError(err instanceof Error ? err.message : 'Failed to reverse payment');
     }
   };
 
-  const handleView = (payment: Payment) => {
+  const handleView = (payment: PaymentWithRelations) => {
     setViewingPayment(payment);
   };
 
-  // Get the full name of a student
-  const getFullName = (student: StudentDue['student']) => {
+  const getFullName = (student?: Student | null) => {
     if (!student) return 'N/A';
     const parts = [student.last_name, student.first_name];
     if (student.middle_name) parts.splice(1, 0, student.middle_name);
@@ -221,6 +259,8 @@ export function PaymentsPage() {
     );
   }
 
+  const displayedError = formError || error;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -229,11 +269,21 @@ export function PaymentsPage() {
           <h1 className="text-2xl font-bold text-gray-900">Payments</h1>
           <p className="text-gray-500">Record and manage student payments</p>
         </div>
-        <Button onClick={() => setCreatingPayment(true)}>
+        <Button onClick={() => { setFormError(null); setCreatingPayment(true); }}>
           <Plus className="h-4 w-4 mr-2" />
           Record Payment
         </Button>
       </div>
+
+      {displayedError && (
+        <div
+          className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"
+          role="alert"
+        >
+          <AlertCircle className="h-5 w-5 flex-shrink-0" />
+          <span>{displayedError}</span>
+        </div>
+      )}
 
       {/* Filters */}
       <Card>
@@ -250,7 +300,7 @@ export function PaymentsPage() {
             </div>
             <Select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
+              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
               options={[
                 { value: 'all', label: 'All Status' },
                 { value: 'unpaid', label: 'Unpaid' },
@@ -291,6 +341,8 @@ export function PaymentsPage() {
                 <TableBody>
                   {filteredStudentDues.map((due) => {
                     const status = getStudentDueStatus(due);
+                    const latestPayment = latestPaymentForDue(due.id);
+
                     return (
                       <TableRow key={due.id}>
                         <TableCell>
@@ -324,8 +376,12 @@ export function PaymentsPage() {
                                 variant="primary"
                                 size="sm"
                                 onClick={() => {
-                                  createForm.setValue('student_due_id', due.id);
-                                  createForm.setValue('amount', formatCurrency(status.remaining_balance));
+                                  setFormError(null);
+                                  createForm.reset({
+                                    ...emptyPaymentForm(),
+                                    student_due_id: due.id,
+                                    amount: formatCurrency(status.remaining_balance),
+                                  });
                                   setCreatingPayment(true);
                                 }}
                                 className="h-8 px-3 text-xs"
@@ -336,9 +392,10 @@ export function PaymentsPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => handleView(visiblePayments.find(p => p.student_due_id === due.id)!)}
+                              onClick={() => latestPayment && handleView(latestPayment)}
+                              disabled={!latestPayment}
                               className="h-8 w-8 p-0"
-                              aria-label="View payment history"
+                              aria-label="View latest payment"
                             >
                               <Eye className="h-4 w-4" />
                             </Button>
@@ -358,7 +415,7 @@ export function PaymentsPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Transaction History</CardTitle>
-          <Button variant="ghost" size="sm" onClick={fetchPayments} loading={paymentsLoading}>
+          <Button variant="ghost" size="sm" onClick={() => fetchPayments()} loading={paymentsLoading}>
             <RefreshCw className="h-4 w-4 mr-1" />
             Refresh
           </Button>
@@ -401,7 +458,9 @@ export function PaymentsPage() {
                       <TableCell className="capitalize">{payment.payment_method}</TableCell>
                       <TableCell className="text-gray-500">{payment.reference_number || '—'}</TableCell>
                       <TableCell>
-                        <Badge variant="success">Recorded</Badge>
+                        <Badge variant={payment.is_reversed ? 'danger' : 'success'}>
+                          {payment.is_reversed ? 'Reversed' : 'Recorded'}
+                        </Badge>
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1">
@@ -414,24 +473,28 @@ export function PaymentsPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleEdit(payment)}
-                            className="h-8 w-8 p-0"
-                            aria-label="Edit payment"
-                          >
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => { setReversingPayment(payment); setReverseReason(''); }}
-                            className="h-8 w-8 p-0 text-red-600 hover:text-red-700 hover:bg-red-50"
-                            aria-label="Reverse payment"
-                          >
-                            <ArrowLeft className="h-4 w-4" />
-                          </Button>
+                          {!payment.is_reversed && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleEdit(payment)}
+                                className="h-8 w-8 p-0"
+                                aria-label="Edit payment"
+                              >
+                                <Edit className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => { setFormError(null); setReversingPayment(payment); setReverseReason(''); }}
+                                className="h-8 w-8 p-0 text-red-600 hover:text-red-700 hover:bg-red-50"
+                                aria-label="Reverse payment"
+                              >
+                                <ArrowLeft className="h-4 w-4" />
+                              </Button>
+                            </>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -450,33 +513,33 @@ export function PaymentsPage() {
         </CardHeader>
         <CardContent>
           <div className="space-y-3">
-            {payments.length === 0 ? (
+            {activePayments.length === 0 ? (
               <p className="text-gray-500 text-center">No payments recorded yet.</p>
             ) : (
               <>
                 <div className="flex justify-between">
                   <span className="text-gray-600">Total Payments</span>
-                  <span className="font-mono text-gray-900">{formatCurrency(payments.reduce((sum, p) => sum + p.amount, 0))}</span>
+                  <span className="font-mono text-gray-900">{formatCurrency(sumPayments(payments))}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-600">Payment Methods</span>
                   <span className="font-medium text-gray-900">
-                    {payments.filter(p => p.payment_method === 'cash').length} cash,
-                    {payments.filter(p => p.payment_method === 'gcash').length} GCash,
-                    {payments.filter(p => p.payment_method === 'bank_transfer').length} bank,
-                    {payments.filter(p => p.payment_method === 'other').length} other
+                    {activePayments.filter(p => p.payment_method === 'cash').length} cash,
+                    {activePayments.filter(p => p.payment_method === 'gcash').length} GCash,
+                    {activePayments.filter(p => p.payment_method === 'bank_transfer').length} bank,
+                    {activePayments.filter(p => p.payment_method === 'other').length} other
                   </span>
                 </div>
                 <div className="border-t pt-3">
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-600">Last Payment</span>
                     <span className="font-medium text-gray-900">
-                      {payments[0]?.payment_date ? new Date(payments[0].payment_date).toLocaleDateString() : '—'}
+                      {activePayments[0]?.payment_date ? new Date(activePayments[0].payment_date).toLocaleDateString() : '—'}
                     </span>
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-600">Latest Amount</span>
-                    <span className="font-mono font-medium text-gray-900">{formatCurrency(payments[0]?.amount || 0)}</span>
+                    <span className="font-mono font-medium text-gray-900">{formatCurrency(activePayments[0]?.amount ?? 0)}</span>
                   </div>
                 </div>
               </>
@@ -488,18 +551,19 @@ export function PaymentsPage() {
       {/* Record Payment Modal */}
       <Modal
         isOpen={creatingPayment}
-        onClose={() => { createForm.reset({ student_due_id: '', amount: '', payment_method: 'cash', reference_number: '', notes: '', payment_date: new Date().toISOString().split('T')[0] }); setCreatingPayment(false); }}
+        onClose={() => { createForm.reset(emptyPaymentForm()); setFormError(null); setCreatingPayment(false); }}
         title="Record Payment"
         size="lg"
       >
         <form onSubmit={createForm.handleSubmit(handleCreate)} className="space-y-4">
           <Select
             label="Student & Activity *"
-            options={studentDues.map(d => ({
+            options={payableStudentDues.map(d => ({
               value: d.id,
               label: `${getFullName(d.student)} - ${d.activity?.name || 'N/A'} (${formatCurrency(d.amount_due)})`,
             }))}
             placeholder="Select student and activity"
+            helperText={payableStudentDues.length === 0 ? 'No payable dues found. Create an activity and assign students first.' : undefined}
             {...createForm.register('student_due_id')}
             error={createForm.formState.errors.student_due_id?.message}
           />
@@ -537,10 +601,10 @@ export function PaymentsPage() {
             error={createForm.formState.errors.payment_date?.message}
           />
           <div className="flex justify-end gap-3 pt-4">
-            <Button type="button" variant="ghost" onClick={() => { createForm.reset({ student_due_id: '', amount: '', payment_method: 'cash', reference_number: '', notes: '', payment_date: new Date().toISOString().split('T')[0] }); setCreatingPayment(false); }}>
+            <Button type="button" variant="ghost" onClick={() => { createForm.reset(emptyPaymentForm()); setFormError(null); setCreatingPayment(false); }}>
               Cancel
             </Button>
-            <Button type="submit">Record Payment</Button>
+            <Button type="submit" disabled={payableStudentDues.length === 0}>Record Payment</Button>
           </div>
         </form>
       </Modal>
@@ -612,7 +676,7 @@ export function PaymentsPage() {
         <div className="space-y-4">
           <p className="text-gray-600">
             Are you sure you want to reverse this payment of <strong>{reversingPayment ? formatCurrency(reversingPayment.amount) : ''}</strong>?
-            This will create a reversal record in the audit trail.
+            This will preserve the transaction and exclude it from all balances and reports.
           </p>
           <Input
             label="Reason for Reversal *"
@@ -624,7 +688,11 @@ export function PaymentsPage() {
             <Button variant="ghost" onClick={() => { setReversingPayment(null); setReverseReason(''); }}>
               Cancel
             </Button>
-            <Button variant="destructive" onClick={handleReverse} disabled={!reverseReason.trim()}>
+            <Button
+              variant="destructive"
+              onClick={handleReverse}
+              disabled={!reverseReason.trim() || reversingPayment?.is_reversed}
+            >
               Reverse Payment
             </Button>
           </div>
@@ -665,11 +733,28 @@ export function PaymentsPage() {
                 <p className="text-sm text-gray-500">Date</p>
                 <p className="font-medium">{new Date(viewingPayment.payment_date).toLocaleDateString()}</p>
               </div>
+              <div>
+                <p className="text-sm text-gray-500">Status</p>
+                <Badge variant={viewingPayment.is_reversed ? 'danger' : 'success'}>
+                  {viewingPayment.is_reversed ? 'Reversed' : 'Recorded'}
+                </Badge>
+              </div>
             </div>
             {viewingPayment.notes && (
               <div>
                 <p className="text-sm text-gray-500">Notes</p>
                 <p className="font-medium">{viewingPayment.notes}</p>
+              </div>
+            )}
+            {viewingPayment.is_reversed && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
+                <p className="text-sm font-medium text-red-800">Reversal reason</p>
+                <p className="text-sm text-red-700">{viewingPayment.reversal_reason || 'No reason recorded'}</p>
+                {viewingPayment.reversed_at && (
+                  <p className="text-xs text-red-600 mt-1">
+                    Reversed {new Date(viewingPayment.reversed_at).toLocaleString()}
+                  </p>
+                )}
               </div>
             )}
           </div>

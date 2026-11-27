@@ -4,7 +4,6 @@ import type { Student } from '@/types';
 export interface StudentFilters {
   classification?: 'regular' | 'irregular';
   isArchived?: boolean;
-  searchQuery?: string;
 }
 
 export interface CreateStudentData {
@@ -18,6 +17,7 @@ export interface CreateStudentData {
 }
 
 export interface UpdateStudentData {
+  student_number?: number | null;
   last_name?: string;
   first_name?: string;
   middle_name?: string | null;

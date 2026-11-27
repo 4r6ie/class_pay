@@ -1,5 +1,9 @@
 import { supabase } from '@/lib/supabase';
-import type { Payment, StudentDue, PaymentStatus } from '@/types';
+import type {
+  PaymentMethod,
+  PaymentWithRelations,
+  StudentDueWithRelations,
+} from '@/types';
 
 export interface PaymentFilters {
   activityId?: string;
@@ -8,10 +12,15 @@ export interface PaymentFilters {
   searchQuery?: string;
 }
 
+export interface StudentDueFilters {
+  activityId?: string;
+  studentId?: string;
+}
+
 export interface CreatePaymentData {
   student_due_id: string;
   amount: number;
-  payment_method: 'cash' | 'gcash' | 'bank_transfer' | 'other';
+  payment_method: PaymentMethod;
   reference_number?: string | null;
   notes?: string | null;
   payment_date: string;
@@ -19,7 +28,7 @@ export interface CreatePaymentData {
 
 export interface UpdatePaymentData {
   amount?: number;
-  payment_method?: 'cash' | 'gcash' | 'bank_transfer' | 'other';
+  payment_method?: PaymentMethod;
   reference_number?: string | null;
   notes?: string | null;
   payment_date?: string;
@@ -32,10 +41,7 @@ export interface ReversePaymentData {
 }
 
 export class PaymentsService {
-  async getStudentDues(filters: {
-    activityId?: string;
-    studentId?: string;
-  } = {}) {
+  async getStudentDues(filters: StudentDueFilters = {}) {
     let query = supabase
       .from('student_dues')
       .select('*, student:students(*), activity:collection_activities(*)');
@@ -49,30 +55,44 @@ export class PaymentsService {
     }
 
     const { data, error } = await query;
-    return { data: (data || []) as (StudentDue & { student: any; activity: any })[], error };
+    return {
+      data: (data || []) as StudentDueWithRelations[],
+      error,
+    };
   }
 
   async getPayments(filters: PaymentFilters = {}) {
     let query = supabase
       .from('payments')
-      .select('*, student_due:student_dues(student:students(*), activity:collection_activities(*))')
+      .select(
+        '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
+      )
       .order('payment_date', { ascending: false });
 
     if (filters.activityId) {
       query = query.eq('student_due.activity_id', filters.activityId);
     }
 
+    if (filters.studentId) {
+      query = query.eq('student_due.student_id', filters.studentId);
+    }
+
     const { data, error } = await query;
-    return { data: (data || []) as Payment[], error };
+    return {
+      data: (data || []) as PaymentWithRelations[],
+      error,
+    };
   }
 
   async recordPayment(data: CreatePaymentData) {
     const { data: newPayment, error } = await supabase
       .from('payments')
       .insert(data)
-      .select()
+      .select(
+        '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
+      )
       .single();
-    return { data: newPayment as Payment | null, error };
+    return { data: newPayment as PaymentWithRelations | null, error };
   }
 
   async updatePayment(id: string, updates: UpdatePaymentData) {
@@ -80,21 +100,27 @@ export class PaymentsService {
       .from('payments')
       .update(updates)
       .eq('id', id)
-      .select()
+      .select(
+        '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
+      )
       .single();
-    return { data: data as Payment | null, error };
+    return { data: data as PaymentWithRelations | null, error };
   }
 
   async reversePayment({ paymentId, reason, reversedBy }: ReversePaymentData) {
-    // Mark the payment as reversed so it is excluded from balances and totals
-    const { error: updateError } = await supabase
+    // Mark the payment as reversed so it is excluded from balances and totals.
+    // The reversal record is inserted separately; Phase 3 will make this atomic.
+    const { data: payment, error: updateError } = await supabase
       .from('payments')
       .update({
         is_reversed: true,
         reversed_at: new Date().toISOString(),
         reversal_reason: reason,
       })
-      .eq('id', paymentId);
+      .eq('id', paymentId)
+      .eq('is_reversed', false)
+      .select()
+      .single();
 
     if (updateError) return { data: null, error: updateError };
 
@@ -103,7 +129,23 @@ export class PaymentsService {
       .insert({ payment_id: paymentId, reason, reversed_by: reversedBy })
       .select()
       .single();
-    return { data, error };
+
+    if (error) {
+      // Best-effort rollback so a failed audit insert does not silently leave
+      // the payment reversed without a reversal record.
+      await supabase
+        .from('payments')
+        .update({
+          is_reversed: false,
+          reversed_at: null,
+          reversal_reason: null,
+        })
+        .eq('id', paymentId);
+
+      return { data: null, error };
+    }
+
+    return { data: { payment, reversal: data }, error };
   }
 }
 

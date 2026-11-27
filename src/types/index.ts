@@ -97,7 +97,7 @@ export interface DashboardStats {
   fully_paid_count: number;
   partially_paid_count: number;
   unpaid_count: number;
-  recent_transactions: Payment[];
+  recent_transactions: PaymentWithRelations[];
   activity_progress: ActivityProgress[];
 }
 
@@ -120,6 +120,15 @@ export interface PaymentStatus {
   amount_paid: number;
   remaining_balance: number;
 }
+
+export interface StudentDueWithRelations extends StudentDue {
+  student: Student;
+  activity: CollectionActivity;
+}
+
+export type PaymentWithRelations = Omit<Payment, 'student_due'> & {
+  student_due: StudentDueWithRelations | null;
+};
 
 export interface StudentWithDues extends Student {
   dues: (StudentDue & { activity: CollectionActivity; payment_status: PaymentStatus })[];

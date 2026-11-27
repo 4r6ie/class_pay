@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -7,6 +6,7 @@ import { Input } from '../components/ui/Input';
 
 import { User, Shield, Download, Upload, Database, AlertCircle, CheckCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { backupService } from '@/services/backup';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -29,7 +29,7 @@ type ProfileForm = z.infer<typeof profileSchema>;
 type PasswordForm = z.infer<typeof passwordSchema>;
 
 export function SettingsPage() {
-  const { user, profile, updateProfile, signOut } = useAuth();
+  const { user, profile, updateProfile, changePassword, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'data' | 'about'>('profile');
   const [saving, setSaving] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
@@ -54,6 +54,13 @@ export function SettingsPage() {
     },
   });
 
+  useEffect(() => {
+    profileForm.reset({
+      full_name: profile?.full_name || '',
+      email: user?.email || '',
+    });
+  }, [profile, user, profileForm]);
+
   const handleProfileSubmit = async (data: ProfileForm) => {
     setSaving(true);
     try {
@@ -71,15 +78,13 @@ export function SettingsPage() {
   const handlePasswordSubmit = async (data: PasswordForm) => {
     setChangingPassword(true);
     try {
-      const { error } = await supabase.auth.updateUser({
-        password: data.new_password,
-      });
+      const { error } = await changePassword(data.current_password, data.new_password);
       if (error) throw error;
       passwordForm.reset();
       alert('Password changed successfully');
     } catch (err) {
       console.error('Error changing password:', err);
-      alert('Failed to change password');
+      alert(err instanceof Error ? err.message : 'Failed to change password');
     } finally {
       setChangingPassword(false);
     }
@@ -88,39 +93,20 @@ export function SettingsPage() {
   const handleExportAll = async () => {
     setExporting(true);
     try {
-      const [
-        { data: students },
-        { data: activities },
-        { data: studentDues },
-        { data: payments },
-        { data: reversals },
-      ] = await Promise.all([
-        supabase.from('students').select('*'),
-        supabase.from('collection_activities').select('*'),
-        supabase.from('student_dues').select('*'),
-        supabase.from('payments').select('*'),
-        supabase.from('payment_reversals').select('*'),
-      ]);
+      const { data, error } = await backupService.exportAll();
+      if (error) throw error;
+      if (!data) throw new Error('No data returned from backup');
 
-      const exportData = {
-        exported_at: new Date().toISOString(),
-        version: '1.0',
-        students: students || [],
-        activities: activities || [],
-        student_dues: studentDues || [],
-        payments: payments || [],
-        reversals: reversals || [],
-      };
-
-      const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
+      link.href = url;
       link.download = `classpay_backup_${new Date().toISOString().split('T')[0]}.json`;
       link.click();
-      URL.revokeObjectURL(link.href);
+      URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Error exporting data:', err);
-      alert('Failed to export data');
+      alert(err instanceof Error ? err.message : 'Failed to export data');
     } finally {
       setExporting(false);
     }
@@ -131,12 +117,7 @@ export function SettingsPage() {
     setImporting(true);
     try {
       const text = await importFile.text();
-      const data = JSON.parse(text);
-
-      // Validate import data structure
-      if (!data.students || !data.activities || !data.student_dues || !data.payments) {
-        throw new Error('Invalid backup file format');
-      }
+      const parsed: unknown = JSON.parse(text);
 
       const confirmImport = confirm(
         'This will import data and may overwrite existing records. ' +
@@ -144,28 +125,13 @@ export function SettingsPage() {
       );
       if (!confirmImport) return;
 
-      // Import in order to maintain referential integrity
-      // Note: In production, you'd want more sophisticated merge logic
-      for (const student of data.students) {
-        await supabase.from('students').upsert(student, { onConflict: 'id' });
-      }
-      for (const activity of data.activities) {
-        await supabase.from('collection_activities').upsert(activity, { onConflict: 'id' });
-      }
-      for (const due of data.student_dues) {
-        await supabase.from('student_dues').upsert(due, { onConflict: 'id' });
-      }
-      for (const payment of data.payments) {
-        await supabase.from('payments').upsert(payment, { onConflict: 'id' });
-      }
-      for (const reversal of data.reversals) {
-        await supabase.from('payment_reversals').upsert(reversal, { onConflict: 'id' });
-      }
+      const { error } = await backupService.importAll(parsed);
+      if (error) throw error;
 
       alert('Data imported successfully. Please refresh the page.');
     } catch (err) {
       console.error('Error importing data:', err);
-      alert('Failed to import data: ' + (err as Error).message);
+      alert(err instanceof Error ? err.message : 'Failed to import data');
     } finally {
       setImporting(false);
       setImportFile(null);
@@ -176,7 +142,11 @@ export function SettingsPage() {
     await signOut();
   };
 
-  const tabs = [
+  const tabs: Array<{
+    id: 'profile' | 'security' | 'data' | 'about';
+    label: string;
+    icon: typeof User;
+  }> = [
     { id: 'profile', label: 'Profile', icon: User },
     { id: 'security', label: 'Security', icon: Shield },
     { id: 'data', label: 'Data Management', icon: Database },
@@ -200,7 +170,7 @@ export function SettingsPage() {
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
+                onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center gap-2 py-4 px-1 border-b-2 font-medium text-sm transition-colors ${
                   isActive
                     ? 'border-primary-600 text-primary-600'

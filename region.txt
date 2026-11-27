@@ -1,0 +1,56 @@
+﻿      payment_method: 'cash',
+      reference_number: '',
+      notes: '',
+      payment_date: new Date().toISOString().split('T')[0],
+    },
+  });
+
+  const editForm = useForm<PaymentForm>({
+    resolver: zodResolver(paymentSchema),
+  });
+
+  useEffect(() => {
+    fetchStudentDues();
+  }, []);
+
+  useEffect(() => {
+    fetchPayments();
+  }, []);
+
+  const fetchStudentDues = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('student_dues')
+        .select(`
+          *,
+          student:students(id, student_number, last_name, first_name, middle_name, classification),
+          activity:collection_activities(id, name, default_amount_due)
+        `)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setStudentDues(data || []);
+    } catch (err) {
+      console.error('Error fetching student dues:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchPayments = async () => {
+    try {
+      setLoadingPayments(true);
+      const { data, error } = await supabase
+        .from('payments')
+        .select(`
+          *,
+          student_due:student_dues(
+            *,
+            student:students(id, student_number, last_name, first_name, middle_name, classification),
+            activity:collection_activities(id, name, default_amount_due)
+          )
+        `)
+        .order('payment_date', { ascending: false });
+
+      if (error) throw error;
+      setPayments(data || []);

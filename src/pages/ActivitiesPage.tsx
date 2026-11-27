@@ -1,0 +1,440 @@
+import { useEffect, useState } from 'react';
+import { Card, CardContent } from '../components/ui/Card';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/Table';
+import { Badge } from '../components/ui/Table';
+import { Input } from '../components/ui/Input';
+import { Button } from '../components/ui/Button';
+import { Modal, ConfirmDialog } from '../components/ui/Modal';
+import { formatCurrency, parseCurrency } from '../utils/formatters';
+import { Plus, Edit, Eye, Archive, Loader2, Trash2 } from 'lucide-react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { useActivities } from '@/hooks/useActivities';
+
+interface Activity {
+  id: string;
+  name: string;
+  description: string | null;
+  default_amount_due: number;
+  deadline: string | null;
+  is_active: boolean;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+const activitySchema = z.object({
+  name: z.string().min(1, 'Activity name is required'),
+  description: z.string().optional(),
+  default_amount_due: z.string().min(1, 'Amount is required').refine(val => parseCurrency(val) > 0, 'Amount must be greater than 0'),
+  deadline: z.string().optional(),
+  is_active: z.boolean(),
+});
+
+type ActivityForm = z.infer<typeof activitySchema>;
+
+export function ActivitiesPage() {
+  const { activities, loading, fetchActivities, createActivity, updateActivity, archiveActivity, deleteActivity } = useActivities();
+  const [showArchived, setShowArchived] = useState(false);
+  const [creatingActivity, setCreatingActivity] = useState(false);
+  const [editingActivity, setEditingActivity] = useState<Activity | null>(null);
+  const [viewingActivity, setViewingActivity] = useState<Activity | null>(null);
+  const [archivingActivity, setArchivingActivity] = useState<Activity | null>(null);
+  const [deletingActivity, setDeletingActivity] = useState<Activity | null>(null);
+
+  const createForm = useForm<ActivityForm>({
+    resolver: zodResolver(activitySchema),
+    defaultValues: {
+      name: '',
+      description: '',
+      default_amount_due: '',
+      deadline: '',
+      is_active: true,
+    },
+  });
+
+  const editForm = useForm<ActivityForm>({
+    resolver: zodResolver(activitySchema),
+  });
+
+  useEffect(() => {
+    fetchActivities({ isArchived: showArchived });
+  }, [showArchived, fetchActivities]);
+
+  const handleCreate = async (data: ActivityForm) => {
+    try {
+      const { error: createError } = await createActivity({
+        name: data.name,
+        description: data.description || null,
+        default_amount_due: parseCurrency(data.default_amount_due),
+        deadline: data.deadline || null,
+        is_active: data.is_active,
+      });
+
+      if (createError) throw createError;
+      createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true });
+      setCreatingActivity(false);
+    } catch (err) {
+      console.error('Error creating activity:', err);
+      alert('Failed to create activity');
+    }
+  };
+
+  const handleEdit = (activity: Activity) => {
+    editForm.reset({
+      name: activity.name,
+      description: activity.description || '',
+      default_amount_due: formatCurrency(activity.default_amount_due),
+      deadline: activity.deadline ? activity.deadline.split('T')[0] : '',
+      is_active: activity.is_active,
+    });
+    setEditingActivity(activity);
+  };
+
+  const handleSaveEdit = async (data: ActivityForm) => {
+    if (!editingActivity) return;
+
+    try {
+      const { error: updateError } = await updateActivity(editingActivity.id, {
+        name: data.name,
+        description: data.description || null,
+        default_amount_due: parseCurrency(data.default_amount_due),
+        deadline: data.deadline || null,
+        is_active: data.is_active,
+      });
+
+      if (updateError) throw updateError;
+      setEditingActivity(null);
+    } catch (err) {
+      console.error('Error updating activity:', err);
+      alert('Failed to update activity');
+    }
+  };
+
+  const handleArchive = async () => {
+    if (!archivingActivity) return;
+
+    try {
+      const { error: archiveError } = await archiveActivity(archivingActivity.id);
+      if (archiveError) throw archiveError;
+      setArchivingActivity(null);
+    } catch (err) {
+      console.error('Error archiving activity:', err);
+      alert('Failed to archive activity');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deletingActivity) return;
+
+    try {
+      const { error } = await deleteActivity(deletingActivity.id);
+      if (error) throw error;
+      setDeletingActivity(null);
+    } catch (err) {
+      console.error('Error deleting activity:', err);
+      alert('Failed to delete activity');
+    }
+  };
+
+  const handleView = (activity: Activity) => {
+    setViewingActivity(activity);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Collection Activities</h1>
+          <p className="text-gray-500">Manage payment collection activities</p>
+        </div>
+        <Button onClick={() => setCreatingActivity(true)}>
+          <Plus className="h-4 w-4 mr-2" />
+          Create Activity
+        </Button>
+      </div>
+
+      {/* Filter */}
+      <div className="flex items-center gap-3">
+        <label className="flex items-center gap-2 text-sm text-gray-600">
+          <input
+            type="checkbox"
+            checked={showArchived}
+            onChange={(e) => setShowArchived(e.target.checked)}
+            className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+          Show archived
+        </label>
+      </div>
+
+      {/* Activities Table */}
+      <Card>
+        <CardContent className="p-0">
+          {loading ? (
+            <div className="p-8 text-center">
+              <Loader2 className="h-8 w-8 animate-spin text-primary-600 mx-auto mb-2" />
+              <p className="text-gray-500">Loading activities...</p>
+            </div>
+          ) : activities.length === 0 ? (
+            <div className="p-8 text-center text-gray-500">
+              No collection activities found. Click &quot;Create Activity&quot; to add one.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Description</TableHead>
+                    <TableHead className="text-right">Default Amount</TableHead>
+                    <TableHead>Deadline</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="w-48">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {activities.map((activity) => (
+                    <TableRow key={activity.id}>
+                      <TableCell>
+                        <div>
+                          <p className="font-medium">{activity.name}</p>
+                        </div>
+                      </TableCell>
+                      <TableCell className="max-w-xs truncate text-gray-500">
+                        {activity.description || '—'}
+                      </TableCell>
+                      <TableCell className="text-right font-mono">
+                        {formatCurrency(activity.default_amount_due)}
+                      </TableCell>
+                      <TableCell className="text-gray-500">
+                        {activity.deadline ? new Date(activity.deadline).toLocaleDateString() : '—'}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <Badge variant={activity.is_archived ? 'neutral' : (activity.is_active ? 'success' : 'warning')}>
+                            {activity.is_archived ? 'Archived' : (activity.is_active ? 'Active' : 'Inactive')}
+                          </Badge>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleView(activity)}
+                            className="h-8 w-8 p-0"
+                            aria-label="View activity"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </Button>
+                          {!activity.is_archived && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleEdit(activity)}
+                              className="h-8 w-8 p-0"
+                              aria-label="Edit activity"
+                            >
+                              <Edit className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {!activity.is_archived && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setArchivingActivity(activity)}
+                              className="h-8 w-8 p-0 text-amber-600 hover:text-amber-700 hover:bg-amber-50"
+                              aria-label="Archive activity"
+                            >
+                              <Archive className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {activity.is_archived && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setDeletingActivity(activity)}
+                              className="h-8 w-8 p-0 text-red-600 hover:text-red-700 hover:bg-red-50"
+                              aria-label="Delete activity"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Create Activity Modal */}
+      <Modal
+        isOpen={creatingActivity}
+        onClose={() => { createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true }); setCreatingActivity(false); }}
+        title="Create Collection Activity"
+        size="lg"
+      >
+        <form onSubmit={createForm.handleSubmit(handleCreate)} className="space-y-4">
+          <Input
+            label="Activity Name *"
+            {...createForm.register('name')}
+            error={createForm.formState.errors.name?.message}
+          />
+          <Input
+            label="Description"
+            {...createForm.register('description')}
+          />
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label="Default Amount Due *"
+              type="text"
+              placeholder="₱0.00"
+              {...createForm.register('default_amount_due')}
+              error={createForm.formState.errors.default_amount_due?.message}
+            />
+            <Input
+              label="Payment Deadline (optional)"
+              type="date"
+              {...createForm.register('deadline')}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id="is_active"
+              {...createForm.register('is_active')}
+              className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            <label htmlFor="is_active" className="text-sm text-gray-700">
+              Active (available for payment recording)
+            </label>
+          </div>
+          <div className="flex justify-end gap-3 pt-4">
+            <Button type="button" variant="ghost" onClick={() => { createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true }); setCreatingActivity(false); }}>
+              Cancel
+            </Button>
+            <Button type="submit">Create Activity</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Activity Modal */}
+      <Modal
+        isOpen={!!editingActivity}
+        onClose={() => setEditingActivity(null)}
+        title="Edit Collection Activity"
+        size="lg"
+      >
+        <form onSubmit={editForm.handleSubmit(handleSaveEdit)} className="space-y-4">
+          <Input
+            label="Activity Name *"
+            {...editForm.register('name')}
+            error={editForm.formState.errors.name?.message}
+          />
+          <Input
+            label="Description"
+            {...editForm.register('description')}
+          />
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label="Default Amount Due *"
+              type="text"
+              placeholder="₱0.00"
+              {...editForm.register('default_amount_due')}
+              error={editForm.formState.errors.default_amount_due?.message}
+            />
+            <Input
+              label="Payment Deadline (optional)"
+              type="date"
+              {...editForm.register('deadline')}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id="edit_is_active"
+              {...editForm.register('is_active')}
+              className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            <label htmlFor="edit_is_active" className="text-sm text-gray-700">
+              Active (available for payment recording)
+            </label>
+          </div>
+          <div className="flex justify-end gap-3 pt-4">
+            <Button type="button" variant="ghost" onClick={() => setEditingActivity(null)}>
+              Cancel
+            </Button>
+            <Button type="submit">Save Changes</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Archive Confirmation */}
+      <ConfirmDialog
+        isOpen={!!archivingActivity}
+        onClose={() => setArchivingActivity(null)}
+        onConfirm={handleArchive}
+        title="Archive Activity"
+        message={`Are you sure you want to archive "${archivingActivity?.name}"? This will make it inactive for new payments but preserve all historical records.`}
+        confirmText="Archive"
+        variant="destructive"
+      />
+
+      {/* Delete Confirmation */}
+      <ConfirmDialog
+        isOpen={!!deletingActivity}
+        onClose={() => setDeletingActivity(null)}
+        onConfirm={handleDelete}
+        title="Delete Activity Permanently"
+        message={`Are you sure you want to permanently delete "${deletingActivity?.name}"? This action cannot be undone and will remove all associated payment records.`}
+        confirmText="Delete"
+        cancelText="Cancel"
+        variant="destructive"
+      />
+
+      {/* View Modal */}
+      <Modal
+        isOpen={!!viewingActivity}
+        onClose={() => setViewingActivity(null)}
+        title={viewingActivity?.name || 'Activity Details'}
+        size="lg"
+      >
+        {viewingActivity && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-sm text-gray-500">Default Amount Due</p>
+                <p className="font-medium font-mono">{formatCurrency(viewingActivity.default_amount_due)}</p>
+              </div>
+              <div>
+                <p className="text-sm text-gray-500">Deadline</p>
+                <p className="font-medium">{viewingActivity.deadline ? new Date(viewingActivity.deadline).toLocaleDateString() : '—'}</p>
+              </div>
+              <div>
+                <p className="text-sm text-gray-500">Status</p>
+                <Badge variant={viewingActivity.is_archived ? 'neutral' : (viewingActivity.is_active ? 'success' : 'warning')}>
+                  {viewingActivity.is_archived ? 'Archived' : (viewingActivity.is_active ? 'Active' : 'Inactive')}
+                </Badge>
+              </div>
+            </div>
+            {viewingActivity.description && (
+              <div>
+                <p className="text-sm text-gray-500">Description</p>
+                <p className="font-medium">{viewingActivity.description}</p>
+              </div>
+            )}
+            <div className="pt-4 border-t">
+              <p className="text-sm text-gray-500">Created: {new Date(viewingActivity.created_at).toLocaleDateString()}</p>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

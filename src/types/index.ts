@@ -1,0 +1,144 @@
+export type StudentClassification = 'regular' | 'irregular';
+
+export interface Student {
+  id: string;
+  student_number: number | null;
+  last_name: string;
+  first_name: string;
+  middle_name: string | null;
+  classification: StudentClassification;
+  course_year: string | null;
+  notes: string | null;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CollectionActivity {
+  id: string;
+  name: string;
+  description: string | null;
+  default_amount_due: number; // in centavos
+  deadline: string | null;
+  is_active: boolean;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudentDue {
+  id: string;
+  student_id: string;
+  activity_id: string;
+  amount_due: number; // in centavos
+  is_exempt: boolean;
+  exemption_reason: string | null;
+  created_at: string;
+  updated_at: string;
+  // Relations
+  student?: Student;
+  activity?: CollectionActivity;
+}
+
+export interface Payment {
+  id: string;
+  student_due_id: string;
+  amount: number; // in centavos
+  payment_method: 'cash' | 'gcash' | 'bank_transfer' | 'other';
+  reference_number: string | null;
+  notes: string | null;
+  payment_date: string;
+  created_at: string;
+  updated_at: string;
+  is_reversed: boolean;
+  reversed_at: string | null;
+  reversal_reason: string | null;
+  // Relations
+  student_due?: StudentDue;
+}
+
+export interface PaymentReversal {
+  id: string;
+  payment_id: string;
+  reason: string;
+  reversed_by: string;
+  created_at: string;
+  // Relations
+  payment?: Payment;
+}
+
+export interface AuditLog {
+  id: string;
+  user_id: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  old_data: Record<string, unknown> | null;
+  new_data: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: 'admin' | 'mayor';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DashboardStats {
+  total_regular_students: number;
+  total_irregular_students: number;
+  total_active_activities: number;
+  total_expected_collections: number;
+  total_collected: number;
+  total_outstanding: number;
+  fully_paid_count: number;
+  partially_paid_count: number;
+  unpaid_count: number;
+  recent_transactions: Payment[];
+  activity_progress: ActivityProgress[];
+}
+
+export interface ActivityProgress {
+  activity_id: string;
+  activity_name: string;
+  total_students: number;
+  total_due: number;
+  total_collected: number;
+  fully_paid: number;
+  partially_paid: number;
+  unpaid: number;
+  exempt: number;
+  progress_percentage: number;
+}
+
+export interface PaymentStatus {
+  status: 'unpaid' | 'partial' | 'paid' | 'exempt';
+  amount_due: number;
+  amount_paid: number;
+  remaining_balance: number;
+}
+
+export interface StudentWithDues extends Student {
+  dues: (StudentDue & { activity: CollectionActivity; payment_status: PaymentStatus })[];
+}
+
+export interface ActivityWithDues extends CollectionActivity {
+  dues: (StudentDue & { student: Student; payment_status: PaymentStatus })[];
+}
+
+export type PaymentMethod = 'cash' | 'gcash' | 'bank_transfer' | 'other';
+
+export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'gcash', label: 'GCash' },
+  { value: 'bank_transfer', label: 'Bank Transfer' },
+  { value: 'other', label: 'Other' },
+];
+
+export const STUDENT_CLASSIFICATIONS: { value: StudentClassification; label: string }[] = [
+  { value: 'regular', label: 'Regular' },
+  { value: 'irregular', label: 'Irregular' },
+];

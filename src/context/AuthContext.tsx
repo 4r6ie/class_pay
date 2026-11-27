@@ -9,7 +9,6 @@ interface AuthContextType {
   session: Session | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
-  signUp: (email: string, password: string, fullName: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ error: Error | null }>;
   updateProfile: (updates: Partial<ProfileUpdates>) => Promise<{ error: Error | null }>;
@@ -71,10 +70,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return authService.signIn({ email, password });
   };
 
-  const signUp = async (email: string, password: string, fullName: string) => {
-    return authService.signUp({ email, password, fullName });
-  };
-
   const signOut = async () => {
     await authService.signOut();
   };
@@ -113,7 +108,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         session,
         loading,
         signIn,
-        signUp,
         signOut,
         resetPassword,
         updateProfile,

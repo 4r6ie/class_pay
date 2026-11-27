@@ -99,10 +99,6 @@ export function LoginPage() {
             </div>
 
             <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" className="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
-                <span className="text-sm text-gray-600">Remember me</span>
-              </label>
               <Link to="/forgot-password" className="text-sm text-primary-600 hover:text-primary-500">
                 Forgot password?
               </Link>
@@ -113,12 +109,7 @@ export function LoginPage() {
             </Button>
           </form>
 
-          <div className="mt-6 text-center text-sm text-gray-600">
-            <p>Don&apos;t have an account?{' '}</p>
-            <Link to="/signup" className="text-primary-600 hover:text-primary-500 font-medium">
-              Sign up
-            </Link>
-          </div>
+
         </CardContent>
       </Card>
     </div>

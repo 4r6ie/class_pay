@@ -6,7 +6,7 @@ A responsive web application for tracking class payments and contributions. Buil
 
 ## Features
 
-- **Authentication**: Supabase email/password sign-in, sign-up, password reset, and profile management.
+- **Authentication**: Supabase email/password sign-in, password reset, and profile management (single-owner admin account).
 - **Dashboard**: Student counts, active activities, expected/collected/outstanding totals, payment-status breakdown, collection progress charts, and recent transactions.
 - **Student Management**: Add, edit, search, filter, view, and archive regular or irregular students.
 - **Collection Activities**: Create, edit, archive, and permanently delete collection activities with default amounts and deadlines.
@@ -73,17 +73,17 @@ The seed migration inserts the 41 regular students and uses `ON CONFLICT DO NOTH
 ### 4. Configure authentication
 
 1. In Supabase, go to **Authentication → Providers** and enable the Email provider.
-2. Sign up through the app, then promote the first administrator in the SQL Editor:
+2. In Supabase, go to **Authentication → Providers → Email** and disable "Allow new users to sign up" (public registration is not supported).
+3. Create a local `.env.seed` file using `.env.seed.example` as a template.
+4. Obtain the Supabase service-role key from Supabase → Settings → API.
+5. Configure the required admin environment variables in `.env.seed`.
+6. Run:
 
-```sql
-UPDATE public.profiles
-SET role = 'admin'
-WHERE email = 'your-admin-email@example.com';
+```bash
+npm run seed:admin
 ```
 
-The `handle_new_user` trigger creates every new profile with the `mayor` role. Editing `raw_user_meta_data` does **not** change the profile role.
-
-> **Production recommendation:** disable public sign-ups in **Authentication → Settings** and create users from the Supabase Dashboard. RLS currently grants any authenticated user read access to class financial data, so unrestricted public registration is not appropriate for production.
+The script creates or updates the admin account and assigns the `admin` role in the `profiles` table.
 
 ### 5. Start the development server
 
@@ -123,8 +123,9 @@ classpay/
 │   │   ├── PaymentsPage.tsx
 │   │   ├── ReportsPage.tsx
 │   │   ├── SettingsPage.tsx
-│   │   ├── SignUpPage.tsx
 │   │   └── StudentsPage.tsx
+│   ├── scripts/
+│   │   └── seed-admin.mjs          # Admin account seeding script
 │   ├── services/
 │   │   ├── activities.ts
 │   │   ├── auth.ts
@@ -190,6 +191,7 @@ npm run lint         # Run ESLint
 npm test             # Run all tests once
 npm run test:watch   # Run tests in watch mode
 npm run test:coverage
+npm run seed:admin   # Create or update the admin account
 ```
 
 ## Testing
@@ -257,8 +259,8 @@ Select a backup JSON file and choose **Import Data**. The import validates the f
 
 ### Supabase production checklist
 
-- [ ] Disable public sign-ups or restrict access to approved users.
-- [ ] Promote at least one trusted administrator.
+- [ ] Disable public sign-ups in Supabase (Authentication → Providers → Email → Disable "Allow new users to sign up").
+- [ ] Run `npm run seed:admin` to create the administrator account.
 - [ ] Enable database backups / point-in-time recovery where available.
 - [ ] Configure custom SMTP for authentication emails.
 - [ ] Review RLS policies after the security phase.
@@ -272,7 +274,7 @@ These are intentionally **not** claimed as complete:
 2. **PWA support is not implemented.** There is no web app manifest or service worker yet.
 3. **Role-aware UI is pending.** The database restricts admin writes, but the UI still shows edit/reverse actions to all users. A mayor attempting an admin-only action will receive a database permission error.
 4. **Payment reversal is not atomic.** The payment is marked reversed and the reversal record is inserted in separate requests. A best-effort rollback is attempted if the audit insert fails; a database function will make this transactional in a later phase.
-5. **Public sign-up is enabled by default.** Restrict it in Supabase for production.
+5. **Public sign-up is disabled.** Registration is handled exclusively through the admin seed script.
 6. **Report filtering needs further work.** Classification filtering currently applies to the student list; dues and payments are not fully scoped to the selected classification/date range.
 
 ## Troubleshooting

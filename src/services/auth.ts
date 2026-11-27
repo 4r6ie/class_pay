@@ -7,28 +7,11 @@ export interface SignInCredentials {
   password: string;
 }
 
-export interface SignUpData {
-  email: string;
-  password: string;
-  fullName: string;
-}
-
 export type ProfileUpdates = Pick<UserProfile, 'full_name'>;
 
 export class AuthService {
   async signIn({ email, password }: SignInCredentials) {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error: error ? new Error(error.message) : null };
-  }
-
-  async signUp({ email, password, fullName }: SignUpData) {
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { full_name: fullName },
-      },
-    });
     return { error: error ? new Error(error.message) : null };
   }
 

@@ -53,6 +53,7 @@ export interface Payment {
   is_reversed: boolean;
   reversed_at: string | null;
   reversal_reason: string | null;
+  recorded_by?: string; // Recorded by user id (Step 7 receipt)
   // Relations
   student_due?: StudentDue;
 }

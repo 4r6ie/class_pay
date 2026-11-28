@@ -1,11 +1,6 @@
-import { useCallback, useState } from 'react';
-import {
-  paymentsService,
-  type CreatePaymentData,
-  type PaymentFilters,
-  type StudentDueFilters,
-  type UpdatePaymentData,
-} from '@/services/payments';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { paymentsService, type CreatePaymentData, type PaymentFilters, type StudentDueFilters, type UpdatePaymentData } from '@/services/payments';
 import type { PaymentWithRelations, StudentDueWithRelations } from '@/types';
 
 interface ReversePaymentInput {
@@ -19,6 +14,62 @@ export function usePayments() {
   const [studentDues, setStudentDues] = useState<StudentDueWithRelations[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Realtime subscription for payment changes (Step 8: cross-client consistency).
+  // The same Supabase database is used on the phone and laptop, so a new
+  // payment on one client is pushed to all other connected clients.
+  const channelRef = useRef<{ unsubscribe: () => void } | null>(null);
+
+  useEffect(() => {
+    const channel = supabase
+      .channel('payments-table')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'payments',
+        },
+        (payload) => {
+          const newPayment = payload.new as PaymentWithRelations;
+          setPayments((prev) => [newPayment, ...prev.filter((p) => p.id !== newPayment.id)]);
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'payments',
+        },
+        (payload) => {
+          const updatedPayment = payload.new as PaymentWithRelations;
+          setPayments((prev) => prev.map((p) => (p.id === updatedPayment.id ? updatedPayment : p)));
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'payments',
+        },
+        (payload) => {
+          const deletedPayment = payload.old as PaymentWithRelations;
+          setPayments((prev) => prev.filter((p) => p.id !== deletedPayment.id));
+        }
+      )
+      .subscribe();
+
+    channelRef.current = channel;
+
+    return () => {
+      if (channelRef.current) {
+        channelRef.current.unsubscribe();
+        channelRef.current = null;
+      }
+    };
+  }, []);
 
   const fetchStudentDues = useCallback(async (filters: StudentDueFilters = {}) => {
     setLoading(true);

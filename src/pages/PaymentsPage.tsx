@@ -6,20 +6,17 @@ import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
-import {
-  formatCurrency,
-  parseCurrency,
-  getStatusLabel,
-  getTodayDateInputValue,
-} from '../utils/formatters';
+import { formatCurrency, parseCurrency, getStatusLabel, getTodayDateInputValue } from '../utils/formatters';
 import { calculateDueStatus, getActivePayments, sumPayments } from '../utils/payments';
-import { Plus, Edit, Eye, Loader2, ArrowLeft, RefreshCw, Filter, AlertCircle } from 'lucide-react';
+import { Plus, Edit, Eye, Loader2, ArrowLeft, RefreshCw, Filter, AlertCircle, Printer } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { usePayments } from '@/hooks/usePayments';
 import { useAuth } from '@/hooks/useAuth';
 import type { PaymentWithRelations, Student, StudentDueWithRelations } from '@/types';
+import { RecordPaymentModal } from '@/components/RecordPaymentModal';
+import { PaymentReceipt } from '@/components/PaymentReceipt';
 
 const paymentSchema = z.object({
   student_due_id: z.string().min(1, 'Student due is required'),
@@ -549,65 +546,12 @@ export function PaymentsPage() {
       </Card>
 
       {/* Record Payment Modal */}
-      <Modal
+      <RecordPaymentModal
         isOpen={creatingPayment}
         onClose={() => { createForm.reset(emptyPaymentForm()); setFormError(null); setCreatingPayment(false); }}
-        title="Record Payment"
-        size="lg"
-      >
-        <form onSubmit={createForm.handleSubmit(handleCreate)} className="space-y-4">
-          <Select
-            label="Student & Activity *"
-            options={payableStudentDues.map(d => ({
-              value: d.id,
-              label: `${getFullName(d.student)} - ${d.activity?.name || 'N/A'} (${formatCurrency(d.amount_due)})`,
-            }))}
-            placeholder="Select student and activity"
-            helperText={payableStudentDues.length === 0 ? 'No payable dues found. Create an activity and assign students first.' : undefined}
-            {...createForm.register('student_due_id')}
-            error={createForm.formState.errors.student_due_id?.message}
-          />
-          <div className="grid grid-cols-2 gap-4">
-            <Input
-              label="Amount *"
-              type="text"
-              placeholder="₱0.00"
-              {...createForm.register('amount')}
-              error={createForm.formState.errors.amount?.message}
-            />
-            <Select
-              label="Payment Method *"
-              options={[
-                { value: 'cash', label: 'Cash' },
-                { value: 'gcash', label: 'GCash' },
-                { value: 'bank_transfer', label: 'Bank Transfer' },
-                { value: 'other', label: 'Other' },
-              ]}
-              {...createForm.register('payment_method')}
-            />
-          </div>
-          <Input
-            label="Reference Number (optional)"
-            {...createForm.register('reference_number')}
-          />
-          <Input
-            label="Notes (optional)"
-            {...createForm.register('notes')}
-          />
-          <Input
-            label="Payment Date *"
-            type="date"
-            {...createForm.register('payment_date')}
-            error={createForm.formState.errors.payment_date?.message}
-          />
-          <div className="flex justify-end gap-3 pt-4">
-            <Button type="button" variant="ghost" onClick={() => { createForm.reset(emptyPaymentForm()); setFormError(null); setCreatingPayment(false); }}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={payableStudentDues.length === 0}>Record Payment</Button>
-          </div>
-        </form>
-      </Modal>
+        onSave={handleCreate}
+        payableStudentDues={payableStudentDues}
+      />
 
       {/* Edit Payment Modal */}
       <Modal
@@ -757,6 +701,35 @@ export function PaymentsPage() {
                 )}
               </div>
             )}
+
+            {/* Print Receipt */}
+            <div className="flex justify-end">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  // Trigger print via the print-only receipt element.
+                  const elem = document.getElementById('receipt-print-area');
+                  if (elem) {
+                    // Temporarily hide the on-screen placeholder so the receipt
+                    // is visible during printing, then restore.
+                    elem.style.display = 'block';
+                    window.print();
+                    elem.style.display = 'none';
+                  }
+                }}
+                className="flex items-center gap-2"
+                aria-label="Print receipt"
+              >
+                <Printer className="h-4 w-4" />
+                Print Receipt
+              </Button>
+            </div>
+
+            {/* Printable receipt (hidden on screen, shown on print) */}
+            <PaymentReceipt
+              payment={viewingPayment}
+              applicationName="ClassPay"
+            />
           </div>
         )}
       </Modal>

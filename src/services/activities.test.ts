@@ -1,13 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import {
-  activitiesService,
-  type CreateActivityWithAssignmentData,
-  type StudentDue,
-  type VDueBalances,
-  type VActivityProgress,
-  type CollectionActivity,
-} from '@/services/activities';
-import type { Student } from '@/types';
+import { activitiesService, type CreateActivityWithAssignmentData } from '@/services/activities';
+import type { Student, StudentDue, CollectionActivity } from '@/types';
+import type { VDueBalances, VActivityProgress } from '@/types/database';
 
 // ── Test helpers ────────────────────────────────────────────────────────────
 
@@ -168,11 +162,18 @@ vi.mock('@/lib/supabase', () => ({
 // ── Test helpers ────────────────────────────────────────────────────────────
 
 function call(table: string, method: string): any[] {
-  return callLog.filter((c) => c.table === table && c.method === method).map((c) => c.args);
+  const result = callLog.filter((c) => c.table === table && c.method === method).map((c) => c.args);
+  return result;
 }
 
 function insert(table: string): any[] {
-  return call(table, 'insert').map((c: any) => c.args[0]);
+  const result = call(table, 'insert');
+  // Debug: log all insert calls to understand the mock behavior
+  // console.log(`insert('${table}') called - callLog entries for insert:`);
+  // callLog.forEach((entry, i) => {
+  //   console.log(`  [${i}] table=${entry.table}, method=${entry.method}, args=${JSON.stringify(entry.args)}`);
+  // });
+  return result[0]?.args ?? [];
 }
 
 describe('ActivitiesService.createActivityWithAssignment', () => {

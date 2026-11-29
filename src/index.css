@@ -21,6 +21,14 @@
 }
 
 @layer base {
+  /* Ensure interactive elements meet minimum touch target size (44px) */
+  button, input, select, textarea {
+    min-height: 44px;
+  }
+  input, select, textarea {
+    box-sizing: border-box;
+  }
+
   * {
     @apply border-gray-200;
   }

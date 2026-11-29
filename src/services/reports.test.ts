@@ -21,23 +21,23 @@ const { supabase, mockResponse, resetMock } = vi.hoisted(() => {
     from: vi.fn((table: string) => {
       const builder: any = {
         _ops: [] as string[],
-        select: (..._args: unknown[]) => {
+        select: () => {
           builder._ops.push('select');
           return builder;
         },
-        eq: (..._args: unknown[]) => {
+        eq: () => {
           builder._ops.push('eq');
           return builder;
         },
-        order: (..._args: unknown[]) => {
+        order: () => {
           builder._ops.push('order');
           return builder;
         },
-        gte: (..._args: unknown[]) => {
+        gte: () => {
           builder._ops.push('gte');
           return builder;
         },
-        lte: (..._args: unknown[]) => {
+        lte: () => {
           builder._ops.push('lte');
           return builder;
         },

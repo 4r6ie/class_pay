@@ -115,9 +115,13 @@ export function Layout() {
             >
               <Menu className="h-6 w-6" />
             </button>
-            <h1 className="text-xl font-bold text-primary-600">ClassPay</h1>
+            <h1 className="text-xl font-bold text-primary-600 truncate">ClassPay</h1>
             <div className="w-10" />
           </div>
+          {/* Page title for mobile */}
+          <p className="text-xs font-medium text-gray-500 px-4 pb-1 truncate" aria-live="polite">
+            {typeof window !== 'undefined' ? document.title : ''}
+          </p>
         </header>
 
         {/* Desktop header */}

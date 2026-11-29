@@ -379,7 +379,7 @@ export class BackupService {
       for (const row of before) {
         if (!isNonEmptyString(row.id)) continue;
         await supabase.from(table).delete().eq('id', row.id);
-        // @ts-ignore - onConflict is a valid Supabase v2 query builder method
+        // @ts-expect-error onConflict is a valid Supabase v2 query builder method
         await supabase.from(table).insert(row).onConflict('id');
       }
     }
@@ -406,10 +406,6 @@ function isArrayOfRecords(value: unknown): value is Record<string, unknown>[] {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
-}
-
-function isInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value);
 }
 
 function isNonNegativeInteger(value: unknown): value is number {

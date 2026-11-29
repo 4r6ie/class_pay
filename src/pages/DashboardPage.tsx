@@ -9,8 +9,6 @@ import {
   Tooltip,
   XAxis,
   YAxis,
-  LineChart,
-  Line,
   Area,
   AreaChart,
   Legend,
@@ -22,7 +20,6 @@ import {
   DollarSign,
   FileText,
   TrendingDown,
-  UserPlus,
   Users,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';

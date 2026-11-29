@@ -1,9 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import type {
-  ActivityProgress,
   DashboardStats,
   MonthlyPaymentTotal,
-  OutstandingBalance,
   PaymentWithRelations,
   Student,
 } from '@/types';
@@ -96,8 +94,6 @@ export class DashboardService {
       .filter((entry) => activeStudentIds.has(entry.student_id));
     const activityProgress = (activityProgressResult.data || [])
       .filter((entry) => activeActivityIds.has(entry.activity_id));
-    const dueBalances = (dueBalancesResult.data || [])
-      .filter((entry) => activeStudentIds.has(entry.student_id) && entry.balance > 0);
 
     const monthlyPayments = (monthlyPaymentsResult.data || []) as MonthlyPaymentTotal[];
     const topBalancesSource = (topBalancesResult.data || []) as OutstandingBalanceSource[];
@@ -171,7 +167,7 @@ export class DashboardService {
     if (dateFrom) query = query.gte('payment_date', dateFrom);
     if (dateTo) query = query.lte('payment_date', dateTo);
 
-    const { data, error } = await query.order('payment_date', { ascending: true });
+    const { data } = await query.order('payment_date', { ascending: true });
 
     const buckets = new Map<string, { collected: number; count: number }>();
     for (const payment of data || []) {
@@ -214,7 +210,7 @@ export class DashboardService {
   }
 
   private async getRecentPayments() {
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from('payments')
       .select(
         '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'

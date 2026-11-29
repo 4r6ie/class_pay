@@ -18,10 +18,6 @@ interface PaymentReceiptProps {
  * for clean printing.
  */
 export function PaymentReceipt({ payment, applicationName }: PaymentReceiptProps) {
-  const remainingBalance = payment.student_due
-    ? Math.max(0, payment.student_due.amount_due - payment.amount)
-    : 0;
-
   return (
     <div>
       {/* Screen-only placeholder — the receipt is hidden on screen. */}

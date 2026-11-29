@@ -10,6 +10,7 @@ import { PaymentsPage } from './pages/PaymentsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { ServiceWorkerRegistration } from './components/ServiceWorkerRegistration';
 
 function AppRoutes() {
   const { loading } = useAuth();
@@ -51,6 +52,7 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <AppRoutes />
+        <ServiceWorkerRegistration />
       </BrowserRouter>
     </AuthProvider>
   );

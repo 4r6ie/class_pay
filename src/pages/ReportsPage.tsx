@@ -11,24 +11,13 @@ import { calculateDueStatus, getActivePayments } from '../utils/payments';
 import { Download, Loader2, FileText, Users, DollarSign, Filter, AlertCircle, Upload, X, CheckCircle } from 'lucide-react';
 import { parseISO, startOfDay, endOfDay, format } from 'date-fns';
 import { BackupRestoreModal } from '../components/BackupRestoreModal';
-import type { ImportResult, BackupPreview } from '@/services/backup';
-import { backupService } from '@/services/backup';
+import type { ImportResult } from '@/services/backup';
 
 type ReportType = 'summary' | 'students' | 'activities' | 'transactions' | 'unpaid' | 'partial';
 
 interface SummaryMetric {
   metric: string;
   value: string | number;
-}
-
-interface ReportFilters {
-  dateFrom: string;
-  dateTo: string;
-  activityId?: string;
-  studentId?: string;
-  paymentStatus?: 'all' | 'paid' | 'partial' | 'unpaid' | 'exempt';
-  paymentMethod?: 'all' | 'cash' | 'gcash' | 'bank_transfer' | 'other';
-  classificationFilter?: 'all' | 'regular' | 'irregular';
 }
 
 export function ReportsPage() {

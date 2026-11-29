@@ -21,43 +21,43 @@ const { supabase, mockResponse, resetMock } = vi.hoisted(() => {
     from: vi.fn((table: string) => {
       const builder: any = {
         _ops: [] as string[],
-        select: (...args: unknown[]) => {
+        select: () => {
           builder._ops.push('select');
           return builder;
         },
-        insert: (...args: unknown[]) => {
+        insert: () => {
           builder._ops.push('insert');
           return builder;
         },
-        update: (...args: unknown[]) => {
+        update: () => {
           builder._ops.push('update');
           return builder;
         },
-        delete: (...args: unknown[]) => {
+        delete: () => {
           builder._ops.push('delete');
           return builder;
         },
-        eq: (...args: unknown[]) => {
+        eq: () => {
           builder._ops.push('eq');
           return builder;
         },
-        in: (...args: unknown[]) => {
+        in: () => {
           builder._ops.push('in');
           return builder;
         },
-        order: (...args: unknown[]) => {
+        order: () => {
           builder._ops.push('order');
           return builder;
         },
-        gte: (...args: unknown[]) => {
+        gte: () => {
           builder._ops.push('gte');
           return builder;
         },
-        lte: (...args: unknown[]) => {
+        lte: () => {
           builder._ops.push('lte');
           return builder;
         },
-        limit: (...args: unknown[]) => {
+        limit: () => {
           builder._ops.push('limit');
           return builder;
         },
@@ -65,11 +65,11 @@ const { supabase, mockResponse, resetMock } = vi.hoisted(() => {
           builder._ops.push('single');
           return builder;
         },
-        upsert: (...args: unknown[]) => {
+        upsert: () => {
           builder._ops.push('upsert');
           return builder;
         },
-        onConflict: (..._args: unknown[]) => {
+        onConflict: () => {
           builder._ops.push('onConflict');
           return builder;
         },
@@ -95,7 +95,7 @@ vi.mock('@/lib/supabase', () => ({
   supabase,
 }));
 
-import { backupService, type BackupData, type BackupConflict } from '@/services/backup';
+import { backupService, type BackupData } from '@/services/backup';
 import type { Student, CollectionActivity, StudentDue, Payment, PaymentReversal } from '@/types';
 
 function makeStudent(overrides: Partial<Student> = {}): Student {

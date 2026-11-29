@@ -8,14 +8,27 @@ import { Select } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { calculateDueStatus, getActivePayments } from '../utils/payments';
-import { Download, Loader2, FileText, Users, DollarSign, Filter, AlertCircle } from 'lucide-react';
+import { Download, Loader2, FileText, Users, DollarSign, Filter, AlertCircle, Upload, X, CheckCircle } from 'lucide-react';
 import { parseISO, startOfDay, endOfDay, format } from 'date-fns';
+import { BackupRestoreModal } from '../components/BackupRestoreModal';
+import type { ImportResult, BackupPreview } from '@/services/backup';
+import { backupService } from '@/services/backup';
 
 type ReportType = 'summary' | 'students' | 'activities' | 'transactions' | 'unpaid' | 'partial';
 
 interface SummaryMetric {
   metric: string;
   value: string | number;
+}
+
+interface ReportFilters {
+  dateFrom: string;
+  dateTo: string;
+  activityId?: string;
+  studentId?: string;
+  paymentStatus?: 'all' | 'paid' | 'partial' | 'unpaid' | 'exempt';
+  paymentMethod?: 'all' | 'cash' | 'gcash' | 'bank_transfer' | 'other';
+  classificationFilter?: 'all' | 'regular' | 'irregular';
 }
 
 export function ReportsPage() {
@@ -26,6 +39,15 @@ export function ReportsPage() {
   });
   const [reportType, setReportType] = useState<ReportType>('summary');
   const [classificationFilter, setClassificationFilter] = useState<'all' | 'regular' | 'irregular'>('all');
+  const [activityId, setActivityId] = useState<string | undefined>();
+  const [studentId, setStudentId] = useState<string | undefined>();
+  const [paymentStatus, setPaymentStatus] = useState<'all' | 'paid' | 'partial' | 'unpaid' | 'exempt'>('all');
+  const [paymentMethod, setPaymentMethod] = useState<'all' | 'cash' | 'gcash' | 'bank_transfer' | 'other'>('all');
+  const [showBackupRestore, setShowBackupRestore] = useState(false);
+  const [backupResult, setBackupResult] = useState<ImportResult | null>(null);
+
+  const activityOptions = reportData?.activities.map((a) => ({ value: a.id, label: a.name })) ?? [];
+  const studentOptions = reportData?.students.map((s) => ({ value: s.id, label: `${s.last_name}, ${s.first_name}` })) ?? [];
 
   const loadReport = useCallback(() => {
     if (!dateRange.from || !dateRange.to) return;
@@ -36,9 +58,13 @@ export function ReportsPage() {
     void fetchReportData({
       dateFrom: fromDate,
       dateTo: toDate,
+      activityId,
+      studentId,
+      paymentStatus,
+      paymentMethod,
       classificationFilter,
     });
-  }, [dateRange, classificationFilter, fetchReportData]);
+  }, [dateRange, activityId, studentId, paymentStatus, paymentMethod, classificationFilter, fetchReportData]);
 
   useEffect(() => {
     loadReport();
@@ -63,8 +89,8 @@ export function ReportsPage() {
 
     const { students, student_dues, payments } = reportData;
 
-    return students.map(student => {
-      const studentDues = student_dues.filter(d => d.student_id === student.id);
+    return students.map((student) => {
+      const studentDues = student_dues.filter((d) => d.student_id === student.id);
       let totalDue = 0;
       let totalPaid = 0;
       let fullyPaid = 0;
@@ -72,7 +98,7 @@ export function ReportsPage() {
       let unpaid = 0;
       let exempt = 0;
 
-      studentDues.forEach(due => {
+      studentDues.forEach((due) => {
         if (due.is_exempt) {
           exempt++;
           return;
@@ -107,8 +133,8 @@ export function ReportsPage() {
 
     const { activities, student_dues, payments } = reportData;
 
-    return activities.map(activity => {
-      const activityDues = student_dues.filter(d => d.activity_id === activity.id);
+    return activities.map((activity) => {
+      const activityDues = student_dues.filter((d) => d.activity_id === activity.id);
       let totalDue = 0;
       let totalCollected = 0;
       let fullyPaid = 0;
@@ -116,7 +142,7 @@ export function ReportsPage() {
       let unpaid = 0;
       let exempt = 0;
 
-      activityDues.forEach(due => {
+      activityDues.forEach((due) => {
         if (due.is_exempt) {
           exempt++;
           return;
@@ -148,7 +174,7 @@ export function ReportsPage() {
   const generateTransactionReport = () => {
     if (!reportData) return [];
 
-    return getActivePayments(reportData.payments).map(payment => ({
+    return getActivePayments(reportData.payments).map((payment) => ({
       date: formatDate(payment.payment_date),
       student: payment.student_due?.student
         ? `${payment.student_due.student.last_name}, ${payment.student_due.student.first_name}`
@@ -166,13 +192,13 @@ export function ReportsPage() {
     const { student_dues, payments, students } = reportData;
     const unpaid: Array<Record<string, string | number>> = [];
 
-    student_dues.forEach(due => {
+    student_dues.forEach((due) => {
       if (due.is_exempt) return;
 
       const status = calculateDueStatus(due, payments);
       if (status.status !== 'unpaid') return;
 
-      const student = students.find(s => s.id === due.student_id);
+      const student = students.find((s) => s.id === due.student_id);
       unpaid.push({
         student_number: student?.student_number || '—',
         name: student ? `${student.last_name}, ${student.first_name}` : 'N/A',
@@ -191,13 +217,13 @@ export function ReportsPage() {
     const { student_dues, payments, students } = reportData;
     const partial: Array<Record<string, string | number>> = [];
 
-    student_dues.forEach(due => {
+    student_dues.forEach((due) => {
       if (due.is_exempt) return;
 
       const status = calculateDueStatus(due, payments);
       if (status.status !== 'partial') return;
 
-      const student = students.find(s => s.id === due.student_id);
+      const student = students.find((s) => s.id === due.student_id);
       partial.push({
         student_number: student?.student_number || '—',
         name: student ? `${student.last_name}, ${student.first_name}` : 'N/A',
@@ -244,6 +270,11 @@ export function ReportsPage() {
     }
 
     exportCSV(data, `${filename}_${format(new Date(), 'yyyy-MM-dd')}.csv`);
+  };
+
+  const handleImportComplete = (result: ImportResult) => {
+    setBackupResult(result);
+    setShowBackupRestore(false);
   };
 
   const renderReportContent = () => {
@@ -441,6 +472,22 @@ export function ReportsPage() {
     { value: 'partial', label: 'Partial Payments', icon: Filter },
   ];
 
+  const paymentStatusOptions = [
+    { value: 'all', label: 'All statuses' },
+    { value: 'unpaid', label: 'Unpaid' },
+    { value: 'partial', label: 'Partial' },
+    { value: 'paid', label: 'Paid' },
+    { value: 'exempt', label: 'Exempt' },
+  ];
+
+  const paymentMethodOptions = [
+    { value: 'all', label: 'All methods' },
+    { value: 'cash', label: 'Cash' },
+    { value: 'gcash', label: 'GCash' },
+    { value: 'bank_transfer', label: 'Bank Transfer' },
+    { value: 'other', label: 'Other' },
+  ];
+
   if (loading && !reportData) {
     return (
       <div className="space-y-6">
@@ -462,7 +509,7 @@ export function ReportsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Reports</h1>
-          <p className="text-gray-500">Generate and export collection reports</p>
+          <p className="text-gray-500">Generate and export collection reports, then download a full backup.</p>
         </div>
       </div>
 
@@ -481,17 +528,18 @@ export function ReportsPage() {
         </div>
       )}
 
-      {/* Report Controls */}
+      {/* Report controls + filters */}
       <Card>
         <CardContent className="pt-0">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="flex items-center gap-4">
+          <div className="flex flex-col lg:flex-row gap-4">
+            {/* Date range + report type */}
+            <div className="flex flex-wrap items-start gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">From</label>
                 <Input
                   type="date"
                   value={dateRange.from}
-                  onChange={(e) => setDateRange(prev => ({ ...prev, from: e.target.value }))}
+                  onChange={(e) => setDateRange((prev) => ({ ...prev, from: e.target.value }))}
                   className="w-40"
                 />
               </div>
@@ -500,49 +548,112 @@ export function ReportsPage() {
                 <Input
                   type="date"
                   value={dateRange.to}
-                  onChange={(e) => setDateRange(prev => ({ ...prev, to: e.target.value }))}
+                  onChange={(e) => setDateRange((prev) => ({ ...prev, to: e.target.value }))}
                   className="w-40"
                 />
               </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <Select
+                  value={reportType}
+                  onChange={(e) => setReportType(e.target.value as ReportType)}
+                  options={reportTypes.map((t) => ({ value: t.value, label: t.label }))}
+                  className="w-48"
+                  label="Report"
+                />
+                <Select
+                  value={classificationFilter}
+                  onChange={(e) => setClassificationFilter(e.target.value as typeof classificationFilter)}
+                  options={[
+                    { value: 'all', label: 'All Students' },
+                    { value: 'regular', label: 'Regular Only' },
+                    { value: 'irregular', label: 'Irregular Only' },
+                  ]}
+                  className="w-40"
+                  label="Classification"
+                />
+                <Select
+                  value={activityId}
+                  onChange={(e) => setActivityId(e.target.value || undefined)}
+                  options={[{ value: '', label: 'All Activities' }, ...activityOptions]}
+                  className="w-48"
+                  label="Activity"
+                />
+                <Select
+                  value={studentId}
+                  onChange={(e) => setStudentId(e.target.value || undefined)}
+                  options={[{ value: '', label: 'All Students' }, ...studentOptions]}
+                  className="w-48"
+                  label="Student"
+                />
+                <Select
+                  value={paymentStatus}
+                  onChange={(e) => setPaymentStatus(e.target.value as typeof paymentStatus)}
+                  options={paymentStatusOptions}
+                  className="w-44"
+                  label="Payment status"
+                />
+                <Select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value as typeof paymentMethod)}
+                  options={paymentMethodOptions}
+                  className="w-44"
+                  label="Payment method"
+                />
+              </div>
             </div>
-            <div className="flex items-end gap-3">
-              <Select
-                value={reportType}
-                onChange={(e) => setReportType(e.target.value as ReportType)}
-                options={reportTypes.map(t => ({ value: t.value, label: t.label }))}
-                className="w-48"
-              />
-              <Select
-                value={classificationFilter}
-                onChange={(e) => setClassificationFilter(e.target.value as typeof classificationFilter)}
-                options={[
-                  { value: 'all', label: 'All Students' },
-                  { value: 'regular', label: 'Regular Only' },
-                  { value: 'irregular', label: 'Irregular Only' },
-                ]}
-                className="w-40"
-              />
+
+            {/* Action buttons */}
+            <div className="flex flex-wrap items-end gap-3 lg:ml-auto">
               <Button onClick={handleExport} variant="secondary">
                 <Download className="h-4 w-4 mr-2" />
                 Export CSV
               </Button>
-              <Button onClick={() => window.print()} variant="outline">
-                Print
+              <Button variant="outline" onClick={() => setShowBackupRestore(true)}>
+                <Upload className="h-4 w-4 mr-2" />
+                Backup / Restore
+              </Button>
+              <Button onClick={loadReport} variant="outline">
+                Apply Filters
               </Button>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      {/* Report Content */}
+      {/* Report content */}
       <Card>
         <CardHeader>
-          <CardTitle>{reportTypes.find(t => t.value === reportType)?.label || 'Report'}</CardTitle>
+          <CardTitle>{reportTypes.find((t) => t.value === reportType)?.label || 'Report'}</CardTitle>
         </CardHeader>
         <CardContent>
           {renderReportContent()}
         </CardContent>
       </Card>
+
+      {/* Backup / restore result banner */}
+      {backupResult && (
+        <div
+          className={`flex items-center gap-2 p-3 rounded-lg text-sm ${
+            backupResult.success
+              ? 'bg-green-50 border border-green-200 text-green-700'
+              : 'bg-red-50 border border-red-200 text-red-700'
+          }`}
+          role="status"
+        >
+          {backupResult.success ? (
+            <CheckCircle className="h-5 w-5 flex-shrink-0" />
+          ) : (
+            <AlertCircle className="h-5 w-5 flex-shrink-0" />
+          )}
+          <span>{backupResult.success ? 'Restore complete.' : `Restore failed: ${backupResult.error}`}</span>
+        </div>
+      )}
+
+      <BackupRestoreModal
+        open={showBackupRestore}
+        onClose={() => setShowBackupRestore(false)}
+        onImportComplete={handleImportComplete}
+      />
     </div>
   );
 }

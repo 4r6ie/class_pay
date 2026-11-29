@@ -168,14 +168,8 @@ function call(table: string, method: string): any[] {
 
 function insert(table: string): any[] {
   const result = call(table, 'insert');
-  // Debug: log all insert calls to understand the mock behavior
-  // console.log(`insert('${table}') called - callLog entries for insert:`);
-  // callLog.forEach((entry, i) => {
-  //   console.log(`  [${i}] table=${entry.table}, method=${entry.method}, args=${JSON.stringify(entry.args)}`);
-  // });
-  return result[0]?.args ?? [];
+  return result[0] ?? [];
 }
-
 describe('ActivitiesService.createActivityWithAssignment', () => {
   beforeEach(() => resetMock());
 
@@ -328,7 +322,7 @@ describe('ActivitiesService.updateStudentDue', () => {
     expect(result.error).toBeNull();
 
     expect(call('student_dues', 'update')).toHaveLength(1);
-    expect(call('student_dues', 'update')[0][0]).toEqual({ amount_due: 7500 });
+    expect(call('student_dues', 'update')[0]).toEqual({ amount_due: 7500 });
   });
 
   it('returns error when the due does not exist', async () => {
@@ -368,12 +362,14 @@ describe('ActivitiesService.syncRoster', () => {
   beforeEach(() => resetMock());
 
   it('adds dues for active students missing dues for the activity', async () => {
-    mockResponse('student_dues', 'select', [makeStudentDue({ id: 'due-1', student_id: 's-1', activity_id: 'act-1' })]);
+    mockResponse('student_dues', 'order', [makeStudentDue({ id: 'due-1', student_id: 's-1', activity_id: 'act-1' })]);
     mockResponse('collection_activities', 'single', makeActivity());
     mockResponse('students', 'select', [makeStudent({ id: 's-1' }), makeStudent({ id: 's-2' })]);
     mockResponse('student_dues', 'select', [makeStudentDue({ id: 'due-2', student_id: 's-2', activity_id: 'act-1' })]);
 
     const result = await activitiesService.syncRoster('act-1');
+
+    console.log('[DEBUG] insert("student_dues") =', JSON.stringify(insert('student_dues')));
 
     expect(result.data).toBe(1);
     expect(result.added).toHaveLength(1);

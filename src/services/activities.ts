@@ -293,7 +293,7 @@ export class ActivitiesService {
 
     const missing = students.filter((student) => !existingIds.has(student.id));
     if (missing.length === 0) {
-      return { data: 0, error: null };
+      return { data: 0, added: [], error: null };
     }
 
     const dueRows = missing.map((student) => ({

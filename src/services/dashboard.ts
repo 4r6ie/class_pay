@@ -1,129 +1,236 @@
-import { activitiesService } from '@/services/activities';
-import { paymentsService } from '@/services/payments';
-import { studentsService } from '@/services/students';
+import { supabase } from '@/lib/supabase';
 import type {
   ActivityProgress,
   DashboardStats,
+  MonthlyPaymentTotal,
+  OutstandingBalance,
   PaymentWithRelations,
-  StudentDueWithRelations,
+  Student,
 } from '@/types';
-import { calculateCollectionSummary } from '@/utils/payments';
 
+export interface DashboardFilters {
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+export interface OutstandingBalanceSource {
+  student_id: string;
+  activity_id: string;
+  balance: number;
+  amount_due: number;
+  total_paid: number;
+}
+
+/**
+ * Dashboard service backed by the Phase 1 database views.
+ *
+ * All financial calculations use the database views so that reversed payments,
+ * archived records, and exemptions are handled consistently across every
+ * dashboard metric and report:
+ *
+ *  - v_student_totals: per-student expected/collected/balance and status counts.
+ *                       The `bill_due` column is 0 for exempt dues and only
+ *                       active (non-reversed) payments are summed into `total_paid`.
+ *  - v_activity_progress: per-activity aggregates, derived from v_student_totals.
+ *  - v_due_balances: per-due balance and status (drives the top-balances chart).
+ *
+ * These views expose BOTH active and archived records. Dashboard metrics therefore
+ * reference only the active roster (is_archived = false on students, is_active =
+ * true on activities) so an archived student's dues never leak into dashboard totals.
+ */
 export class DashboardService {
-  async getDashboardStats() {
-    const [regularResult, irregularResult, activitiesResult, duesResult, paymentsResult] =
-      await Promise.all([
-        studentsService.getStudents({ classification: 'regular', isArchived: false }),
-        studentsService.getStudents({ classification: 'irregular', isArchived: false }),
-        activitiesService.getActivities({ isActive: true, isArchived: false }),
-        paymentsService.getStudentDues(),
-        paymentsService.getPayments(),
-      ]);
+  async getDashboardStats(filters: DashboardFilters = {}) {
+    const { dateFrom, dateTo } = filters;
+    const [
+      studentTotalsResult,
+      activeStudentsResult,
+      activitiesResult,
+      activityProgressResult,
+      dueBalancesResult,
+      monthlyPaymentsResult,
+      topBalancesResult,
+      recentPaymentsResult,
+    ] = await Promise.all([
+      supabase.from('v_student_totals').select('*'),
+      supabase.from('students').select('id, last_name, first_name').eq('is_archived', false),
+      supabase
+        .from('collection_activities')
+        .select('*')
+        .eq('is_active', true)
+        .eq('is_archived', false),
+      supabase.from('v_activity_progress').select('*'),
+      supabase.from('v_due_balances').select('*'),
+      this.getMonthlyPaymentTotals({ dateFrom, dateTo }),
+      this.getTopOutstandingBalances(),
+      this.getRecentPayments(),
+    ]);
 
     const error =
-      regularResult.error ||
-      irregularResult.error ||
+      studentTotalsResult.error ||
+      activeStudentsResult.error ||
       activitiesResult.error ||
-      duesResult.error ||
-      paymentsResult.error ||
+      activityProgressResult.error ||
+      dueBalancesResult.error ||
+      monthlyPaymentsResult.error ||
+      topBalancesResult.error ||
+      recentPaymentsResult.error ||
       null;
 
     if (error) {
       return { data: null, error };
     }
 
-    const regularStudents = regularResult.data || [];
-    const irregularStudents = irregularResult.data || [];
-    const activities = activitiesResult.data || [];
-    const studentDues = duesResult.data || [];
-    const payments = paymentsResult.data || [];
+    const activeStudentsMap = new Map<string, Student>();
+    for (const student of activeStudentsResult.data || []) {
+      activeStudentsMap.set(student.id, student as Student);
+    }
+    const activeStudentIds = new Set(activeStudentsMap.keys());
 
-    const summary = calculateCollectionSummary(studentDues, payments);
-    const activityProgress = buildActivityProgress(studentDues, payments);
+    const activeActivitiesMap = new Map<string, { id: string; name: string }>();
+    for (const activity of activitiesResult.data || []) {
+      activeActivitiesMap.set(activity.id, { id: activity.id, name: activity.name });
+    }
+    const activeActivityIds = new Set(activeActivitiesMap.keys());
+
+    const studentTotals = (studentTotalsResult.data || [])
+      .filter((entry) => activeStudentIds.has(entry.student_id));
+    const activityProgress = (activityProgressResult.data || [])
+      .filter((entry) => activeActivityIds.has(entry.activity_id));
+    const dueBalances = (dueBalancesResult.data || [])
+      .filter((entry) => activeStudentIds.has(entry.student_id) && entry.balance > 0);
+
+    const monthlyPayments = (monthlyPaymentsResult.data || []) as MonthlyPaymentTotal[];
+    const topBalancesSource = (topBalancesResult.data || []) as OutstandingBalanceSource[];
+
+    const totalActiveStudents = activeStudentsMap.size;
+    const totalCollectionActivities = activeActivitiesMap.size;
+
+    const totalAmountDue = sum(studentTotals.map((entry) => entry.total_due));
+    const totalAmountCollected = sum(studentTotals.map((entry) => entry.total_paid));
+    const totalRemainingBalance = sum(studentTotals.map((entry) => entry.total_balance));
+    const paidStudents = sum(studentTotals.map((entry) => entry.paid_count));
+    const partiallyPaidStudents = sum(studentTotals.map((entry) => entry.partial_count));
+    const unpaidStudents = sum(studentTotals.map((entry) => entry.unpaid_count));
+    const exemptStudents = sum(studentTotals.map((entry) => entry.exempt_count));
+
+    const activityProgressList = activityProgress.map((entry) => ({
+      activity_id: entry.activity_id,
+      activity_name: activeActivitiesMap.get(entry.activity_id)?.name ?? 'Unknown',
+      total_students: entry.total_students,
+      total_due: entry.total_due,
+      total_collected: entry.total_collected,
+      total_remaining: entry.total_remaining,
+      paid_count: entry.paid_count,
+      partial_count: entry.partial_count,
+      unpaid_count: entry.unpaid_count,
+      exempt_count: entry.exempt_count,
+      progress_percentage: entry.progress_percentage ?? 0,
+    }));
+
+    const topOutstandingBalances = topBalancesSource
+      .filter((entry) => activeStudentIds.has(entry.student_id))
+      .sort((a, b) => b.balance - a.balance)
+      .slice(0, 10)
+      .map((entry) => ({
+        student_id: entry.student_id,
+        student_name:
+          activeStudentsMap.get(entry.student_id)?.last_name ??
+          activeStudentsMap.get(entry.student_id)?.first_name ??
+          'Unknown',
+        activity_name: activeActivitiesMap.get(entry.activity_id)?.name ?? 'Unknown',
+        balance: entry.balance,
+        amount_due: entry.amount_due,
+        total_paid: entry.total_paid,
+      }));
 
     const data: DashboardStats = {
-      total_regular_students: regularStudents.length,
-      total_irregular_students: irregularStudents.length,
-      total_active_activities: activities.length,
-      total_expected_collections: summary.totalExpected,
-      total_collected: summary.totalCollected,
-      total_outstanding: summary.totalOutstanding,
-      fully_paid_count: summary.fullyPaid,
-      partially_paid_count: summary.partiallyPaid,
-      unpaid_count: summary.unpaid,
-      recent_transactions: payments.slice(0, 10),
-      activity_progress: activityProgress,
+      total_active_students: totalActiveStudents,
+      total_collection_activities: totalCollectionActivities,
+      total_amount_due: totalAmountDue,
+      total_amount_collected: totalAmountCollected,
+      total_remaining_balance: totalRemainingBalance,
+      paid_students: paidStudents,
+      partially_paid_students: partiallyPaidStudents,
+      unpaid_students: unpaidStudents,
+      exempt_students: exemptStudents,
+      recent_transactions: recentPaymentsResult.data || [],
+      activity_progress: activityProgressList,
+      monthly_payment_totals: monthlyPayments,
+      top_outstanding_balances: topOutstandingBalances,
     };
 
     return { data, error: null };
   }
+
+  private async getMonthlyPaymentTotals(filters: DashboardFilters = {}) {
+    const { dateFrom, dateTo } = filters;
+    let query = supabase
+      .from('payments')
+      .select('id, amount, is_reversed, payment_date')
+      .eq('is_reversed', false);
+    if (dateFrom) query = query.gte('payment_date', dateFrom);
+    if (dateTo) query = query.lte('payment_date', dateTo);
+
+    const { data, error } = await query.order('payment_date', { ascending: true });
+
+    const buckets = new Map<string, { collected: number; count: number }>();
+    for (const payment of data || []) {
+      const date = new Date(payment.payment_date);
+      const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      const bucket = buckets.get(monthKey) ?? { collected: 0, count: 0 };
+      bucket.collected += payment.amount;
+      bucket.count += 1;
+      buckets.set(monthKey, bucket);
+    }
+
+    const monthly = Array.from(buckets.entries()).map(([month, value]) => ({
+      month,
+      collected: value.collected,
+      payment_count: value.count,
+    }));
+
+    return { data: monthly, error: null };
+  }
+
+  private async getTopOutstandingBalances() {
+    const { data, error } = await supabase.from('v_due_balances').select('*');
+    if (error) return { data: null, error };
+
+    const top = (data || [])
+      .filter((entry) => entry.balance > 0)
+      .sort((a, b) => b.balance - a.balance)
+      .slice(0, 10);
+
+    return {
+      data: top.map((entry) => ({
+        student_id: entry.student_id,
+        activity_id: entry.activity_id,
+        balance: entry.balance,
+        amount_due: entry.amount_due,
+        total_paid: entry.total_paid,
+      })),
+      error: null,
+    };
+  }
+
+  private async getRecentPayments() {
+    const { data, error } = await supabase
+      .from('payments')
+      .select(
+        '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
+      )
+      .eq('is_reversed', false)
+      .order('payment_date', { ascending: false })
+      .limit(10);
+    return {
+      data: (data || []) as PaymentWithRelations[],
+      error: null,
+    };
+  }
 }
 
-function buildActivityProgress(
-  dues: StudentDueWithRelations[],
-  payments: PaymentWithRelations[]
-): ActivityProgress[] {
-  const paidByDue = new Map<string, number>();
-
-  for (const payment of payments) {
-    if (payment.is_reversed) continue;
-    paidByDue.set(
-      payment.student_due_id,
-      (paidByDue.get(payment.student_due_id) ?? 0) + payment.amount
-    );
-  }
-
-  const progressByActivity = new Map<string, ActivityProgress>();
-
-  for (const due of dues) {
-    let progress = progressByActivity.get(due.activity_id);
-
-    if (!progress) {
-      progress = {
-        activity_id: due.activity_id,
-        activity_name: due.activity?.name || 'Unknown',
-        total_students: 0,
-        total_due: 0,
-        total_collected: 0,
-        fully_paid: 0,
-        partially_paid: 0,
-        unpaid: 0,
-        exempt: 0,
-        progress_percentage: 0,
-      };
-      progressByActivity.set(due.activity_id, progress);
-    }
-
-    progress.total_students += 1;
-
-    if (due.is_exempt) {
-      progress.exempt += 1;
-      continue;
-    }
-
-    const amountPaid = paidByDue.get(due.id) ?? 0;
-    progress.total_due += due.amount_due;
-    progress.total_collected += amountPaid;
-
-    if (amountPaid <= 0) {
-      progress.unpaid += 1;
-    } else if (amountPaid >= due.amount_due) {
-      progress.fully_paid += 1;
-    } else {
-      progress.partially_paid += 1;
-    }
-  }
-
-  return Array.from(progressByActivity.values()).map((progress) => ({
-    ...progress,
-    progress_percentage:
-      progress.total_due > 0
-        ? Math.min(
-            100,
-            Math.round((progress.total_collected / progress.total_due) * 100)
-          )
-        : 0,
-  }));
+function sum(values: number[]): number {
+  return values.reduce((acc, value) => acc + value, 0);
 }
 
 export const dashboardService = new DashboardService();

@@ -88,31 +88,49 @@ export interface UserProfile {
   updated_at: string;
 }
 
-export interface DashboardStats {
-  total_regular_students: number;
-  total_irregular_students: number;
-  total_active_activities: number;
-  total_expected_collections: number;
-  total_collected: number;
-  total_outstanding: number;
-  fully_paid_count: number;
-  partially_paid_count: number;
-  unpaid_count: number;
-  recent_transactions: PaymentWithRelations[];
-  activity_progress: ActivityProgress[];
-}
-
 export interface ActivityProgress {
   activity_id: string;
   activity_name: string;
   total_students: number;
   total_due: number;
   total_collected: number;
-  fully_paid: number;
-  partially_paid: number;
-  unpaid: number;
-  exempt: number;
+  total_remaining: number;
+  paid_count: number;
+  partial_count: number;
+  unpaid_count: number;
+  exempt_count: number;
   progress_percentage: number;
+}
+
+export interface MonthlyPaymentTotal {
+  month: string;
+  collected: number;
+  payment_count: number;
+}
+
+export interface OutstandingBalance {
+  student_id: string;
+  student_name: string;
+  activity_name: string;
+  balance: number;
+  amount_due: number;
+  total_paid: number;
+}
+
+export interface DashboardStats {
+  total_active_students: number;
+  total_collection_activities: number;
+  total_amount_due: number;
+  total_amount_collected: number;
+  total_remaining_balance: number;
+  paid_students: number;
+  partially_paid_students: number;
+  unpaid_students: number;
+  exempt_students: number;
+  recent_transactions: PaymentWithRelations[];
+  activity_progress: ActivityProgress[];
+  monthly_payment_totals: MonthlyPaymentTotal[];
+  top_outstanding_balances: OutstandingBalance[];
 }
 
 export interface PaymentStatus {

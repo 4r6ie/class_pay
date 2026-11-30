@@ -10,8 +10,14 @@ Working document. Updated after every phase. Any context reset: read this file a
 - Build: PASS (`npm run build` → dist/ with sw.js).
 - tsc: PASS (`npx tsc --noEmit`).
 - Lint: PASS (`npm run lint`, 0 warnings, 0 errors).
-- Tests: 86/86 passing (`npm test`).
+- Tests: 85/85 passing (`npm test`).
 - Supabase migrations: 9 applied (see `supabase/migrations/`).
+- Verification (this pass): payment reversal = single atomic Postgres RPC
+  (`reverse_payment`, SECURITY INVOKER, owner-only RLS); client-side non-RPC
+  reversal removed; tests updated (85/85); keep-alive daily + Supabase REST
+  ping with anon key from GitHub secrets; `scripts/sql-verification.sql` +
+  manual RLS checklist added; README CAPTCHA/rate-limit/cookie-flag claims
+  made honest. Build, tsc, lint, tests all green.
 - Deployment: `vercel.json`, `netlify.toml`, `.github/workflows/keepalive.yml` committed.
 
 ## Phase 0 — Stabilize — COMPLETE

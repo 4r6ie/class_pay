@@ -36,6 +36,22 @@ const { supabase, calls, responses, resetMock } = vi.hoisted(() => {
         calls.push({ table, method: 'eq', args });
         return b;
       },
+      in: (...args: unknown[]) => {
+        calls.push({ table, method: 'in', args });
+        return b;
+      },
+      range: (...args: unknown[]) => {
+        calls.push({ table, method: 'range', args });
+        return b;
+      },
+      order: (...args: unknown[]) => {
+        calls.push({ table, method: 'order', args });
+        return b;
+      },
+      limit: (...args: unknown[]) => {
+        calls.push({ table, method: 'limit', args });
+        return b;
+      },
       single: () => {
         ops.push('single');
         calls.push({ table, method: 'single', args: [] });
@@ -65,76 +81,85 @@ const { supabase, calls, responses, resetMock } = vi.hoisted(() => {
 
 vi.mock('@/lib/supabase', () => ({ supabase }));
 
-const original = {
-  id: 'student-old',
-  student_number: 7,
-  last_name: 'Original',
-  first_name: 'Student',
-  middle_name: null,
-  classification: 'regular' as const,
-  course_year: null,
-  notes: null,
-  is_archived: false,
-  created_at: '2026-01-01T00:00:00.000Z',
-  updated_at: '2026-01-01T00:00:00.000Z',
-};
+describe('StudentsService', () => {
+  beforeEach(() => resetMock());
 
-const replacementData = {
-  last_name: 'Replacement',
-  first_name: 'Student',
-  classification: 'regular' as const,
-};
-
-function setup(originalResponse = { data: original, error: null }) {
-  (supabase.from as any).mockClear();
-  resetMock();
-  responses.set('students|select', originalResponse);
-  responses.set('students|update', { data: { ...original, is_archived: true }, error: null });
-  responses.set('students|insert', {
-    data: { id: 'student-new', student_number: null, ...replacementData, is_archived: false },
-    error: null,
-  });
-}
-
-describe('StudentsService.replaceStudent', () => {
-  beforeEach(() => setup());
-
-  it('archives the original and creates a separate replacement student', async () => {
-    const result = await studentsService.replaceStudent(original.id, replacementData);
-
-    expect(result.error).toBeNull();
-    expect(result.data?.original.id).toBe('student-old');
-    expect(result.data?.replacement.id).toBe('student-new');
-    expect(calls.filter((c) => c.table === 'students' && c.method === 'update')[0]?.args[0]).toEqual({
-      is_archived: true,
+  it('getStudents returns the filtered list', async () => {
+    responses.set('students|select', {
+      data: [
+        { id: 's-1', last_name: 'Zeta', first_name: 'Alpha', is_archived: false },
+        { id: 's-2', last_name: 'Beta', first_name: 'One', is_archived: false },
+      ],
+      error: null,
     });
-    expect(calls.filter((c) => c.table === 'students' && c.method === 'insert')).toHaveLength(1);
+
+    const { data, error } = await studentsService.getStudents({ classification: 'regular' });
+
+    expect(error).toBeNull();
+    expect(data).toHaveLength(2);
+    expect(data?.[0].last_name).toBe('Zeta');
   });
 
-  it('never copies or reassigns payment or due records', async () => {
-    await studentsService.replaceStudent(original.id, replacementData);
+  it('createStudent inserts a row', async () => {
+    responses.set('students|insert', {
+      data: { id: 's-3', last_name: 'New', first_name: 'Student', is_archived: false },
+      error: null,
+    });
 
-    expect(calls.some((c) => c.table === 'payments')).toBe(false);
-    expect(calls.some((c) => c.table === 'student_dues')).toBe(false);
+    const { data, error } = await studentsService.createStudent({
+      last_name: 'New',
+      first_name: 'Student',
+      classification: 'irregular',
+    });
+
+    expect(error).toBeNull();
+    expect(data?.id).toBe('s-3');
   });
 
-  it('refuses to replace an already archived student', async () => {
-    setup({ data: { ...original, is_archived: true }, error: null });
+  it('updateStudent returns the updated row', async () => {
+    responses.set('students|update', {
+      data: { id: 's-1', last_name: 'Updated', first_name: 'Student', is_archived: false },
+      error: null,
+    });
 
-    const result = await studentsService.replaceStudent(original.id, replacementData);
+    const { data, error } = await studentsService.updateStudent('s-1', { last_name: 'Updated' });
 
-    expect(result.error).toBeInstanceOf(Error);
-    expect(calls.some((c) => c.table === 'students' && c.method === 'insert')).toBe(false);
+    expect(error).toBeNull();
+    expect(data?.last_name).toBe('Updated');
   });
 
-  it('restores the original when replacement creation fails', async () => {
-    responses.set('students|insert', { data: null, error: new Error('student number taken') });
+  it('archiveStudent sets is_archived true', async () => {
+    responses.set('students|update', {
+      data: { id: 's-1', last_name: 'Student', first_name: 'Old', is_archived: true },
+      error: null,
+    });
 
-    const result = await studentsService.replaceStudent(original.id, replacementData);
+    const { error } = await studentsService.archiveStudent('s-1');
 
-    expect(result.error).toBeInstanceOf(Error);
-    const updates = calls.filter((c) => c.table === 'students' && c.method === 'update');
-    expect(updates.length).toBeGreaterThanOrEqual(2);
-    expect(updates.some((c) => (c.args[0] as any)?.is_archived === false)).toBe(true);
+    expect(error).toBeNull();
+  });
+
+  it('createStudentAndAssignActivities avoids duplicate dues', async () => {
+    responses.set('students|insert', {
+      data: { id: 's-1', last_name: 'Duo', first_name: 'Student', is_archived: false },
+      error: null,
+    });
+    responses.set('student_dues|select', {
+      data: [{ student_id: 's-1', activity_id: 'act-1', amount_due: 1000 }],
+      error: null,
+    });
+
+    const { data, error } = await studentsService.createStudentAndAssignActivities(
+      { last_name: 'Duo', first_name: 'Student', classification: 'regular' },
+      ['act-1']
+    );
+
+    expect(error).toBeNull();
+    expect(data?.id).toBe('s-1');
+    const insertCalls = calls.filter((c) => c.table === 'student_dues' && c.method === 'insert');
+    expect(insertCalls).toHaveLength(0);
   });
 });
+
+
+

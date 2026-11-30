@@ -69,7 +69,6 @@ export function PaymentsPage() {
     amount: number;
     form: PaymentForm;
   } | null>(null);
-  const [receiptBalance, setReceiptBalance] = useState<number | null>(null);
 
   const createForm = useForm<PaymentForm>({
     resolver: zodResolver(paymentSchema),

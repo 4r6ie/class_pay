@@ -3,17 +3,14 @@ import { backupService, type BackupPreview, type BackupData, type ImportResult }
 import { Card, CardContent, CardHeader, CardTitle } from './ui/Card';
 import { Input } from './ui/Input';
 import { Button } from './ui/Button';
-import { Badge } from './ui/Table';
 import { AlertCircle, CheckCircle, Download, Upload, FileJson, AlertTriangle, MinusCircle, X } from 'lucide-react';
 
 interface BackupRestoreModalProps {
   open: boolean;
-  onClose: () => void;
   onImportComplete: (result: ImportResult) => void;
 }
 
-export function BackupRestoreModal({ open, onClose, onImportComplete }: BackupRestoreModalProps) {
-  const [file, setFile] = useState<File | null>(null);
+export function BackupRestoreModal({ open, onImportComplete }: BackupRestoreModalProps) {
   const [data, setData] = useState<BackupData | null>(null);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
   const [importing, setImporting] = useState(false);
@@ -21,7 +18,6 @@ export function BackupRestoreModal({ open, onClose, onImportComplete }: BackupRe
   const [error, setError] = useState<string | null>(null);
 
   const loadFile = useCallback(async (inputFile: File) => {
-    setFile(inputFile);
     setResult(null);
     setError(null);
     setPreview(null);
@@ -61,7 +57,6 @@ export function BackupRestoreModal({ open, onClose, onImportComplete }: BackupRe
   }, [data, onImportComplete]);
 
   const close = useCallback(() => {
-    setFile(null);
     setData(null);
     setPreview(null);
     setResult(null);

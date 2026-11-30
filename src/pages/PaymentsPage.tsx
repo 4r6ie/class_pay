@@ -5,7 +5,7 @@ import { Badge } from '../components/ui/Table';
 import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
-import { Modal } from '../components/ui/Modal';
+import { Modal, ConfirmDialog } from '../components/ui/Modal';
 import { formatCurrency, parseCurrency, getStatusLabel, getTodayDateInputValue } from '../utils/formatters';
 import { calculateDueStatus, getActivePayments, sumPayments } from '../utils/payments';
 import { Plus, Edit, Eye, Loader2, ArrowLeft, RefreshCw, Filter, AlertCircle, Printer } from 'lucide-react';
@@ -14,6 +14,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { usePayments } from '@/hooks/usePayments';
 import { useAuth } from '@/hooks/useAuth';
+import { useToast } from '@/components/ui/Toast';
 import type { PaymentWithRelations, Student, StudentDueWithRelations } from '@/types';
 import { RecordPaymentModal } from '@/components/RecordPaymentModal';
 import { PaymentReceipt } from '@/components/PaymentReceipt';
@@ -42,6 +43,7 @@ function emptyPaymentForm(): PaymentForm {
 
 export function PaymentsPage() {
   const { user } = useAuth();
+  const { showToast } = useToast();
   const {
     payments,
     studentDues,
@@ -62,6 +64,7 @@ export function PaymentsPage() {
   const [viewingPayment, setViewingPayment] = useState<PaymentWithRelations | null>(null);
   const [reversingPayment, setReversingPayment] = useState<PaymentWithRelations | null>(null);
   const [reverseReason, setReverseReason] = useState('');
+  const [overpaymentConfirm, setOverpaymentConfirm] = useState<{ due: StudentDueWithRelations; amount: number } | null>(null);
 
   const createForm = useForm<PaymentForm>({
     resolver: zodResolver(paymentSchema),
@@ -126,11 +129,8 @@ export function PaymentsPage() {
       }
 
       if (amount > status.remaining_balance) {
-        const confirmOverpay = confirm(
-          `This payment (${formatCurrency(amount)}) exceeds the remaining balance (${formatCurrency(status.remaining_balance)}). ` +
-          `Do you want to proceed with the overpayment?`
-        );
-        if (!confirmOverpay) return;
+        setOverpaymentConfirm({ due, amount });
+        return;
       }
 
       const { error: recordError } = await recordPayment({
@@ -149,6 +149,32 @@ export function PaymentsPage() {
     } catch (err) {
       console.error('Error creating payment:', err);
       setFormError(err instanceof Error ? err.message : 'Failed to record payment');
+    }
+  };
+
+  const handleConfirmOverpayment = async () => {
+    if (!overpaymentConfirm) return;
+    const { due, amount } = overpaymentConfirm;
+
+    try {
+      const { error: recordError } = await recordPayment({
+        student_due_id: due.id,
+        amount,
+        payment_method: 'cash',
+        reference_number: null,
+        notes: 'Overpayment recorded',
+        payment_date: new Date().toISOString().split('T')[0],
+      });
+
+      if (recordError) throw recordError;
+
+      setOverpaymentConfirm(null);
+      showToast('Payment recorded (overpayment)', 'success');
+      await fetchPayments();
+    } catch (err) {
+      console.error('Error recording overpayment:', err);
+      showToast(err instanceof Error ? err.message : 'Failed to record overpayment', 'error');
+      setOverpaymentConfirm(null);
     }
   };
 
@@ -733,6 +759,19 @@ export function PaymentsPage() {
           </div>
         )}
       </Modal>
+
+      {/* Overpayment Confirmation */}
+      {overpaymentConfirm && (
+        <ConfirmDialog
+          isOpen={!!overpaymentConfirm}
+          onClose={() => setOverpaymentConfirm(null)}
+          onConfirm={handleConfirmOverpayment}
+          title="Overpayment detected"
+          message={`This payment of ${formatCurrency(overpaymentConfirm.amount)} exceeds the remaining balance of ${formatCurrency(overpaymentConfirm.due.amount_due - (getStudentDueStatus(overpaymentConfirm.due).amount_paid))}. Do you want to proceed with the overpayment?`}
+          confirmText="Confirm overpayment"
+          variant="destructive"
+        />
+      )}
     </div>
   );
 }

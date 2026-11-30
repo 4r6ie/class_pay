@@ -8,7 +8,7 @@ import { Select } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { calculateDueStatus, getActivePayments } from '../utils/payments';
-import { Download, Loader2, FileText, Users, DollarSign, Filter, AlertCircle, Upload, X, CheckCircle } from 'lucide-react';
+import { Download, Loader2, FileText, Users, DollarSign, Filter, AlertCircle, Upload, CheckCircle } from 'lucide-react';
 import { parseISO, startOfDay, endOfDay, format } from 'date-fns';
 import { BackupRestoreModal } from '../components/BackupRestoreModal';
 import type { ImportResult } from '@/services/backup';
@@ -640,7 +640,6 @@ export function ReportsPage() {
 
       <BackupRestoreModal
         open={showBackupRestore}
-        onClose={() => setShowBackupRestore(false)}
         onImportComplete={handleImportComplete}
       />
     </div>

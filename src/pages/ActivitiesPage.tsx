@@ -11,6 +11,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useActivities } from '@/hooks/useActivities';
+import { useToast } from '@/components/ui/Toast';
 import type { CollectionActivity } from '@/types';
 
 const activitySchema = z.object({
@@ -25,6 +26,7 @@ type ActivityForm = z.infer<typeof activitySchema>;
 
 export function ActivitiesPage() {
   const { activities, loading, error, fetchActivities, createActivity, updateActivity, archiveActivity, deleteActivity } = useActivities();
+  const { showToast } = useToast();
   const [showArchived, setShowArchived] = useState(false);
   const [creatingActivity, setCreatingActivity] = useState(false);
   const [editingActivity, setEditingActivity] = useState<CollectionActivity | null>(null);
@@ -64,9 +66,10 @@ export function ActivitiesPage() {
       if (createError) throw createError;
       createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true });
       setCreatingActivity(false);
+      showToast('Activity created successfully', 'success');
     } catch (err) {
       console.error('Error creating activity:', err);
-      alert('Failed to create activity');
+      showToast('Failed to create activity', 'error');
     }
   };
 
@@ -95,9 +98,10 @@ export function ActivitiesPage() {
 
       if (updateError) throw updateError;
       setEditingActivity(null);
+      showToast('Activity updated successfully', 'success');
     } catch (err) {
       console.error('Error updating activity:', err);
-      alert('Failed to update activity');
+      showToast('Failed to update activity', 'error');
     }
   };
 
@@ -108,9 +112,10 @@ export function ActivitiesPage() {
       const { error: archiveError } = await archiveActivity(archivingActivity.id);
       if (archiveError) throw archiveError;
       setArchivingActivity(null);
+      showToast('Activity archived successfully', 'success');
     } catch (err) {
       console.error('Error archiving activity:', err);
-      alert('Failed to archive activity');
+      showToast('Failed to archive activity', 'error');
     }
   };
 
@@ -121,9 +126,10 @@ export function ActivitiesPage() {
       const { error } = await deleteActivity(deletingActivity.id);
       if (error) throw error;
       setDeletingActivity(null);
+      showToast('Activity deleted permanently', 'success');
     } catch (err) {
       console.error('Error deleting activity:', err);
-      alert('Failed to delete activity');
+      showToast('Failed to delete activity', 'error');
     }
   };
 

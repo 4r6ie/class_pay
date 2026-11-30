@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
-
-
+import { ConfirmDialog } from '../components/ui/Modal';
 import { User, Shield, Download, Upload, Database, AlertCircle, CheckCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { backupService } from '@/services/backup';
+import { useToast } from '@/components/ui/Toast';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -30,12 +30,14 @@ type PasswordForm = z.infer<typeof passwordSchema>;
 
 export function SettingsPage() {
   const { user, profile, updateProfile, changePassword, signOut } = useAuth();
+  const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'data' | 'about'>('profile');
   const [saving, setSaving] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [confirmingImport, setConfirmingImport] = useState(false);
 
   const profileForm = useForm<ProfileForm>({
     resolver: zodResolver(profileSchema),
@@ -66,10 +68,10 @@ export function SettingsPage() {
     try {
       const { error } = await updateProfile({ full_name: data.full_name });
       if (error) throw error;
-      alert('Profile updated successfully');
+      showToast('Profile updated successfully', 'success');
     } catch (err) {
       console.error('Error updating profile:', err);
-      alert('Failed to update profile');
+      showToast('Failed to update profile', 'error');
     } finally {
       setSaving(false);
     }
@@ -81,10 +83,10 @@ export function SettingsPage() {
       const { error } = await changePassword(data.current_password, data.new_password);
       if (error) throw error;
       passwordForm.reset();
-      alert('Password changed successfully');
+      showToast('Password changed successfully', 'success');
     } catch (err) {
       console.error('Error changing password:', err);
-      alert(err instanceof Error ? err.message : 'Failed to change password');
+      showToast(err instanceof Error ? err.message : 'Failed to change password', 'error');
     } finally {
       setChangingPassword(false);
     }
@@ -106,7 +108,7 @@ export function SettingsPage() {
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Error exporting data:', err);
-      alert(err instanceof Error ? err.message : 'Failed to export data');
+      showToast(err instanceof Error ? err.message : 'Failed to export data', 'error');
     } finally {
       setExporting(false);
     }
@@ -114,27 +116,26 @@ export function SettingsPage() {
 
   const handleImport = async () => {
     if (!importFile) return;
+    if (!confirmingImport) {
+      setConfirmingImport(true);
+      return;
+    }
     setImporting(true);
     try {
       const text = await importFile.text();
       const parsed: unknown = JSON.parse(text);
 
-      const confirmImport = confirm(
-        'This will import data and may overwrite existing records. ' +
-        'Are you sure you want to continue?'
-      );
-      if (!confirmImport) return;
-
       const { error } = await backupService.importAll(parsed);
       if (error) throw error;
 
-      alert('Data imported successfully. Please refresh the page.');
+      showToast('Data imported successfully. Please refresh the page.', 'success');
     } catch (err) {
       console.error('Error importing data:', err);
-      alert(err instanceof Error ? err.message : 'Failed to import data');
+      showToast(err instanceof Error ? err.message : 'Failed to import data', 'error');
     } finally {
       setImporting(false);
       setImportFile(null);
+      setConfirmingImport(false);
     }
   };
 
@@ -301,8 +302,8 @@ export function SettingsPage() {
                   accept=".json"
                   onChange={(e) => setImportFile(e.target.files?.[0] || null)}
                 />
-                <Button 
-                  onClick={handleImport} 
+                <Button
+                  onClick={handleImport}
                   loading={importing}
                   variant="destructive"
                   disabled={!importFile}
@@ -311,6 +312,16 @@ export function SettingsPage() {
                   Import Data
                 </Button>
               </div>
+              {/* Import Confirmation Dialog */}
+              <ConfirmDialog
+                isOpen={confirmingImport}
+                onClose={() => setConfirmingImport(false)}
+                onConfirm={handleImport}
+                title="Import Data"
+                message="This will import data from the selected backup file and may overwrite existing records. The imported data will be merged with current data. Are you sure you want to proceed?"
+                confirmText="Import and overwrite"
+                variant="destructive"
+              />
             </CardContent>
           </Card>
 

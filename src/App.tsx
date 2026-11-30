@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ToastApp } from './components/ui/ToastProvider';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
@@ -50,10 +51,12 @@ function AppRoutes() {
 function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-        <ServiceWorkerRegistration />
-      </BrowserRouter>
+      <ToastApp>
+        <BrowserRouter>
+          <AppRoutes />
+          <ServiceWorkerRegistration />
+        </BrowserRouter>
+      </ToastApp>
     </AuthProvider>
   );
 }

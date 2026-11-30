@@ -7,9 +7,9 @@ Class payment tracking for class mayors. Built with React, TypeScript, Vite, Tai
 | Area | State |
 |---|---|
 | Build | Passing (`npm run build`) |
-| Tests | 21 passing (`npm test`) |
-| Lint | Clean (`npm run lint`) |
-| Supabase RLS | Enabled — 4 migrations applied |
+|| Tests | 75 passing (`npm test`) |
+|| Lint | Clean (`npm run lint`) |
+|| Supabase RLS | Enabled — 5 migrations applied |
 | Secrets | None in the repository |
 
 Headline: the SPA is hardened at the client and schema level; any control that requires server execution (rate limiting, CAPTCHA verification, session cookie flags, HTTPS termination) is enforced outside this repository and is listed as a prerequisite in the sections that follow.
@@ -22,8 +22,9 @@ Headline: the SPA is hardened at the client and schema level; any control that r
 - **Collection activities** — Create, edit, archive, and delete activities with default amounts and deadlines.
 - **Payments** — Record full or partial payments (Cash, GCash, Bank Transfer, Other); overpayments require confirmation.
 - **Corrections** — Edit and reverse payments. Reversed payments are preserved as audit records and excluded from balances and collection totals.
-- **Reports** — Collection summary, student payments, activity progress, transaction history, unpaid students, partial payments; CSV export and print.
-- **Data management** — JSON export and import with validation.
+|- **Reports** — Collection summary, student payments, activity progress, transaction history, unpaid students, partial payments; CSV export and print.
+|- **Data management** — JSON export and import with validation.
+- **PWA support** — Web app manifest and service worker (vite-plugin-pwa) — installed and register on the client.
 
 ## Technology Stack
 
@@ -273,7 +274,7 @@ classpay/
 │   │   ├── PaymentsPage.tsx
 │   │   ├── ReportsPage.tsx
 │   │   ├── SettingsPage.tsx
-│   │   └── Layout.tsx
+│   │   └── main.tsx                # React 19 StrictMode bootstrap
 │   ├── services/
 │   │   ├── auth.ts
 │   │   ├── students.ts
@@ -290,22 +291,27 @@ classpay/
 │   │   └── useDashboard.ts
 │   ├── components/
 │   │   ├── ProtectedRoute.tsx
+│   │   ├── Layout.tsx
 │   │   └── ui/                    # Button, Card, Input, Modal, Table
 │   ├── context/
 │   │   └── AuthContext.tsx
-│   ├── App.tsx, main.tsx, index.css
+│   ├── App.tsx
+│   ├── main.tsx
+│   └── index.css
 ```
 
 **Architecture rules:** pages do not touch Supabase directly; all database access lives in `src/services/`. Payment and balance calculations live in `src/utils/payments.ts`. Shared types live in `src/types/index.ts`.
 
 ## Testing
 
-Covers currency/date formatting and centralized payment calculations:
+Covers currency/date formatting and centralized payment calculations (75 tests total):
 
-- Reversed payments are excluded from balances.
-- Unpaid, partial, paid, and exempt statuses.
-- Expected, collected, outstanding, and status-count summaries.
-- Overpayment handling.
+- **Payments** — 21 tests: reversed payments, unpaid/partial/paid/exempt statuses, overpayment handling, partial payments.
+- **Activities** — 16 tests: activity service (create/update/archive/delete).
+- **Dashboard** — 4 tests: dashboard service using DB views.
+- **Reports** — 7 tests: reports service.
+- **Backup** — 11 tests: backup/restore round-trip, data boundary preservation.
+- **Formatters** — 16 tests: date/date/time/currency/id utilities.
 
 ```bash
 npm test
@@ -321,13 +327,17 @@ CSV exports escape quotes and newlines and prefix formula-like values to prevent
 
 **Export** — Settings → Data Management → Export All Data. The JSON backup covers students, activities, dues, payments, and reversals.
 
-**Import** — Settings → Data Management → Import Data. The import validates the file structure and upserts in dependency order. It is not atomic; keep a fresh backup before importing.
+**Import** — Settings → Data Management → Import Data. The import validates the file structure, checks intra-payload integrity, detects database conflicts, previews the result, and upserts in dependency order (students → activities → dues → payments → reversals → audit_logs). On conflict, it rolls back the failed batch.
+
+**CSV report export** — The Reports page generates CSV exports for all report types. Reversed payments are excluded. CSV files escape quotes, newlines, and prefix formula-like values to prevent spreadsheet injection.
+
+**Backup verification** — After importing a backup, run `node scripts/verify-database.mjs` to confirm data integrity (record counts, totals, reversal records, no duplicates).
 
 ## Known Limitations
 
 - Dues are not generated automatically from activities.
-- PWA support is not implemented (no manifest or service worker).
-- The UI does not hide admin-only actions from mayors; database errors govern.
+- PWA service worker is registered in the browser (vite-plugin-pwa); static asset caching is active at runtime.
+- The UI does not hide admin-only actions from mayors; database RLS is the enforcement layer.
 - Payment reversal is not atomic (best-effort rollback only).
 - Public sign-up is disabled; registration goes through the admin seed script.
 - Report classification filtering is scoped to the student list, not fully to dues and payments.

@@ -62,7 +62,14 @@ const { supabase, calls, resetMock, setResponse } = vi.hoisted(() => {
     return createBuilder(table);
   });
 
-  const supabase: any = { from: fromMock };
+  const supabase: any = {
+    from: fromMock,
+    rpc: (func: string, params: unknown) => {
+      calls.push({ table: func, method: 'rpc', args: [params] });
+      const responseData = responses.get(`${func}|rpc`) ?? { data: null, error: null };
+      return Promise.resolve(responseData);
+    },
+  };
   return { supabase, fromMock, calls, responses, resetMock, setResponse };
 });
 
@@ -75,14 +82,15 @@ function response(table: string, method: string, data: unknown, error: unknown =
 describe('PaymentsService.reversePayment', () => {
   beforeEach(() => resetMock());
 
-  it('marks the payment reversed and inserts a reversal record', async () => {
-    response('payments', 'single', { id: 'pay-1', is_reversed: true, reversal_reason: 'Voided' });
-    response('payment_reversals', 'single', { id: 'rev-1', payment_id: 'pay-1', reason: 'Voided' });
+  it('reverses a payment via a single atomic RPC call', async () => {
+    response('reverse_payment', 'rpc', {
+      payment: { id: 'pay-1', is_reversed: true, reversal_reason: 'Voided' },
+      reversal: { id: 'rev-1', payment_id: 'pay-1', reason: 'Voided' },
+    });
 
     const result = await paymentsService.reversePayment({
       paymentId: 'pay-1',
       reason: 'Voided',
-      reversedBy: 'user-1',
     });
 
     expect(result.error).toBeNull();
@@ -90,47 +98,27 @@ describe('PaymentsService.reversePayment', () => {
       payment: { id: 'pay-1', is_reversed: true, reversal_reason: 'Voided' },
       reversal: { id: 'rev-1', payment_id: 'pay-1', reason: 'Voided' },
     });
-    expect(calls.some((c) => c.table === 'payments' && c.method === 'update')).toBe(true);
-    expect(calls.some((c) => c.table === 'payment_reversals' && c.method === 'insert')).toBe(true);
+    // A single RPC call replaces the former two direct table operations
+    // (payments.update + payment_reversals.insert).
     expect(
-      calls.some(
-        (c) => c.table === 'payments' && c.method === 'update' && (c.args[0] as any)?.is_reversed === true
-      )
+      calls.some((c) => c.table === 'reverse_payment' && c.method === 'rpc')
     ).toBe(true);
+    expect(calls.some((c) => c.table === 'payments' && c.method === 'update')).toBe(false);
+    expect(calls.some((c) => c.table === 'payment_reversals' && c.method === 'insert')).toBe(false);
   });
 
-  it('returns the update error without inserting a reversal record', async () => {
-    response('payments', 'single', null, new Error('not found'));
+  it('returns the RPC error when the reversal fails', async () => {
+    response('reverse_payment', 'rpc', null, new Error('reverse failed'));
 
     const result = await paymentsService.reversePayment({
       paymentId: 'pay-1',
       reason: 'Voided',
-      reversedBy: 'user-1',
     });
 
     expect(result.data).toBeNull();
     expect(result.error).toBeInstanceOf(Error);
-    expect(calls.some((c) => c.table === 'payment_reversals' && c.method === 'insert')).toBe(false);
-  });
-
-  it('rolls back the payment update when the reversal insert fails', async () => {
-    response('payments', 'single', { id: 'pay-1', is_reversed: true, reversal_reason: 'Voided' });
-    response('payment_reversals', 'single', null, new Error('insert failed'));
-
-    const result = await paymentsService.reversePayment({
-      paymentId: 'pay-1',
-      reason: 'Voided',
-      reversedBy: 'user-1',
-    });
-
-    expect(result.error).toBeInstanceOf(Error);
-    const updates = calls.filter((c) => c.table === 'payments' && c.method === 'update');
-    expect(updates.length).toBeGreaterThanOrEqual(2);
-    const rollback = updates[updates.length - 1] as any;
-    expect(rollback.args[0]).toMatchObject({
-      is_reversed: false,
-      reversed_at: null,
-      reversal_reason: null,
-    });
+    expect(
+      calls.some((c) => c.table === 'reverse_payment' && c.method === 'rpc')
+    ).toBe(true);
   });
 });

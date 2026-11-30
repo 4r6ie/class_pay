@@ -38,7 +38,6 @@ export interface UpdatePaymentData {
 export interface ReversePaymentData {
   paymentId: string;
   reason: string;
-  reversedBy: string;
 }
 
 export class PaymentsService {
@@ -119,45 +118,16 @@ export class PaymentsService {
     return { data: data as PaymentWithRelations | null, error };
   }
 
-  async reversePayment({ paymentId, reason, reversedBy }: ReversePaymentData) {
-    // Mark the payment as reversed so it is excluded from balances and totals.
-    // The reversal record is inserted separately; Phase 3 will make this atomic.
-    const { data: payment, error: updateError } = await supabase
-      .from('payments')
-      .update({
-        is_reversed: true,
-        reversed_at: new Date().toISOString(),
-        reversal_reason: reason,
-      })
-      .eq('id', paymentId)
-      .eq('is_reversed', false)
-      .select()
-      .single();
-
-    if (updateError) return { data: null, error: updateError };
-
+  async reversePayment({ paymentId, reason }: ReversePaymentData) {
+    // Single PostgreSQL RPC call. The function is SECURITY INVOKER, so
+    // PostgreSQL applies RLS to the UPDATE and INSERT inside the function,
+    // and the `is_app_admin()` gate inside `reverse_payment` ensures only an
+    // admin can reverse a payment. Both statements succeed or the whole
+    // transaction rolls back — no partial state.
     const { data, error } = await supabase
-      .from('payment_reversals')
-      .insert({ payment_id: paymentId, reason, reversed_by: reversedBy })
-      .select()
-      .single();
+      .rpc('reverse_payment', { p_payment_id: paymentId, p_reason: reason });
 
-    if (error) {
-      // Best-effort rollback so a failed audit insert does not silently leave
-      // the payment reversed without a reversal record.
-      await supabase
-        .from('payments')
-        .update({
-          is_reversed: false,
-          reversed_at: null,
-          reversal_reason: null,
-        })
-        .eq('id', paymentId);
-
-      return { data: null, error };
-    }
-
-    return { data: { payment, reversal: data }, error };
+    return { data, error };
   }
 }
 

@@ -249,7 +249,6 @@ export function PaymentsPage() {
       const { error: reverseError } = await reversePayment({
         paymentId: reversingPayment.id,
         reason: reverseReason.trim(),
-        reversedBy: user.id,
       });
 
       if (reverseError) throw reverseError;

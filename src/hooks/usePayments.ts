@@ -6,7 +6,6 @@ import type { PaymentWithRelations, StudentDueWithRelations } from '@/types';
 interface ReversePaymentInput {
   paymentId: string;
   reason: string;
-  reversedBy: string;
 }
 
 export function usePayments() {
@@ -135,14 +134,13 @@ export function usePayments() {
   }, []);
 
   const reversePayment = useCallback(
-    async ({ paymentId, reason, reversedBy }: ReversePaymentInput) => {
+    async ({ paymentId, reason }: ReversePaymentInput) => {
       setError(null);
 
       try {
         const { error: serviceError } = await paymentsService.reversePayment({
           paymentId,
           reason,
-          reversedBy,
         });
         if (serviceError) throw serviceError;
 

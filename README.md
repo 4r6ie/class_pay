@@ -169,21 +169,44 @@ financial amounts remain integers.
 | 5 | Encrypt sensitive data | Implemented | `pgcrypto` enabled in `0004`; use it for symmetric encryption of sensitive columns. |
 | 6 | Enforce server-side auth | Implemented (server-side) | Supabase Auth + RLS; the SPA guards routes with `ProtectedRoute.tsx`. |
 | 7 | Lock record access | Implemented | RLS restricts reads to authenticated users and writes to `admin`. |
-| 8 | Block field tampering | Implemented | Zod validation + PostgreSQL `CHECK` constraints + RLS. |
-| 9 | Secure session cookies | Action required | Set `Secure`, `SameSite=Lax`, `HttpOnly` in Supabase `Authentication → Settings → Cookie Configuration`. |
-| 10 | Hash passwords | Implemented | Supabase Auth hashes at rest; `updatePassword` / `changePassword` route through `updateUser`. |
-| 11 | Rate limit login | Implemented (client-side) | Token bucket in `src/lib/rate-limit.ts`; IP-based server rate limiting is required. |
-| 12 | Add bot protection | Implemented (frontend) | Honeypot + captcha config in `src/lib/bot-protection.ts`; token verification is server-side. |
-| 13 | Parameterize queries | Implemented | Supabase query builder only; no SQL string interpolation. |
+|| 8 | Block field tampering | Implemented | Zod validation + PostgreSQL `CHECK` constraints + RLS. |
+|| 9 | Secure session cookies | Out of repo scope | Cookie flags (`Secure`, `SameSite=Lax`, `HttpOnly`) are set in Supabase `Authentication → Settings → Cookie Configuration`. This repository does not control them. |
+|| 10 | Hash passwords | Implemented | Supabase Auth hashes at rest; `updatePassword` / `changePassword` route through `updateUser`. |
+|| 11 | Rate limit login | Implemented (client-side only) | Token bucket in `src/lib/rate-limit.ts`. Server-side / IP-based rate limiting is configured out-of-repo in the Supabase deployment. |
+|| 12 | Add bot protection | Implemented (frontend config only) | Honeypot + captcha config in `src/lib/bot-protection.ts`. Token verification is performed out-of-repo by the Supabase deployment, not this repository. |
+|| 13 | Parameterize queries | Implemented | Supabase query builder only; no SQL string interpolation. |
 | 14 | Validate all input | Implemented | Zod schemas + PostgreSQL `CHECK` constraints. |
 | 15 | Escape user content | Implemented | React default escaping; CSV exports guard against formula injection. |
 | 16 | Restrict file uploads | N/A | No upload widget exists. If added, enforce extensions, MIME types, and size limits. |
 | 17 | Trim API responses | Implemented | `.limit()` on list queries (50–100 rows); explicit selects. |
 | 18 | Add security headers | Action required | Headers are defined in `src/lib/security-headers.ts`; apply them in the reverse proxy. |
 | 19 | Force HTTPS | Action required | Terminate TLS at the hosting layer; HSTS configured in `security-headers.ts`. |
-| 20 | Scan dependencies | Implemented | `npm audit`; 0 critical, 0 high, 6 moderate (fixable via `npm update`). |
+|| 20 | Scan dependencies | Implemented | `npm audit`; 0 critical, 0 high, 6 moderate (fixable via `npm update`). |
 
-### Credential hygiene
+## Manual RLS checklist (proof that anon cannot read or write anything)
+
+No read-only SQL script can *attempt* an anon write from inside a session, so
+the definitive check is a live attempt. After the migrations are applied and
+the admin seed account exists:
+
+1. **Anonymous INSERT** — In the Supabase dashboard, open the `students` table
+   and try to insert a row as the `anon` role (or run an `INSERT` via the
+   Supabase API keyed with the anon key). Expect: **rejected** (0 rows inserted).
+2. **Anonymous UPDATE** — Try to update any row in `students` as `anon`. Expect:
+   **rejected**.
+3. **Anonymous SELECT** — Try to `SELECT` a row in a table that has no anon
+   policy (e.g. `profiles`, `payment_reversals`, `audit_logs`). Expect:
+   **rejected**.
+4. **Admin INSERT** — Log in as the admin seed account and insert a student.
+   Expect: **accepted** (RLS allows the admin role).
+5. **Admin reversal** — Reverse a payment as admin. Expect: **accepted** and the
+   payment becomes `is_reversed = true` with a row in `payment_reversals`.
+
+Run `node scripts/verify-database.mjs` (the automated harness) or the read-only
+SQL script `scripts/sql-verification.sql` to check the policy view and the
+view/amount definitions.
+
+## Credential hygiene
 
 The repository contains no secrets. The scan that confirmed this:
 
@@ -256,8 +279,8 @@ does not pause. See `.github/workflows/keepalive.yml`.
 - [ ] Enable database backups / point-in-time recovery (manual JSON export
       replaces automated backups on the free tier — see Backup & Restore).
 - [ ] Configure custom SMTP for authentication emails.
-- [ ] Set session cookie flags: `Secure`, `SameSite=Lax`, `HttpOnly`.
-- [ ] Apply the security headers from `src/lib/security-headers.ts`.
+- [ ] Set session cookie flags (`Secure`, `SameSite=Lax`, `HttpOnly`) in Supabase `Authentication → Settings → Cookie Configuration` (out-of-repo action).
+- [ ] Apply the security headers from `src/lib/security-headers.ts` at the reverse proxy (out-of-repo action).
 - [x] Never expose the service-role key in the frontend.
 
 ## Project Structure

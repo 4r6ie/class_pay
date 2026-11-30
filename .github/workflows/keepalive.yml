@@ -12,15 +12,20 @@ name: Keep-Alive
 on:
   schedule:
     # Every 5 minutes — more than frequent enough to keep the project warm.
-    - cron: '*/5 * * * *'
+    - cron: '0 0 * * *'
   workflow_dispatch: {}
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping the app URL
+      - name: Ping the Supabase REST endpoint
         run: |
-          # Replace with your actual production URL (https://your-domain.com).
-          # A 2xx/3xx response is enough to keep the project awake.
-          curl --fail --silent --show-error --max-time 15 https://your-domain.com >/dev/null
+          # Calls the Supabase REST endpoint with the anon key from GitHub
+          # secrets. The anon key may read the payments table, so this
+          # returns 200 (an empty array when no rows match).
+          curl --fail --silent --show-error --max-time 30 \
+            -H "apikey: ***" \
+            -H "Authorization: Bearer ***" \
+            -H "Content-Type: application/json" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/payments?select=1&limit=1"

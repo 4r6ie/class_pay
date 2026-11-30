@@ -193,7 +193,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.reverse_payment(p_payment_id UUID, p_reason TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = ''
 AS $$
 DECLARE

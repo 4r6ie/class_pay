@@ -77,7 +77,8 @@ Apply the migrations in order. Migration status:
 Apply in order (each later migration depends on earlier ones). Apply with
 Supabase CLI (`supabase db push`, after `supabase link`) or paste each file into
 the Supabase SQL editor. After migrating, run `node scripts/verify-database.mjs`
-then `node scripts/sql-verification.sql`.
+to run the automated harness, then paste `scripts/sql-verification.sql` into the
+Supabase SQL editor to check the policy view and the view/amount definitions.
 
 ```text
 supabase/migrations/20240101000000_initial_schema.sql
@@ -97,25 +98,20 @@ supabase/migrations/0006_security_hardening.sql
 
 ### 4. Configure production controls
 
-Session cookie flags, server-side rate limiting, CAPTCHA verification, and HTTPS termination are not configured in this repository. Apply them in the Supabase project or reverse proxy before going live (see [Deployment](#deployment)).
+Session cookie flags, server-side rate limiting, CAPTCHA verification, and HTTPS
+termination are out-of-repo concerns (Supabase project, reverse proxy, or
+hosting layer). They are not configured here. Apply them in the Supabase project or reverse proxy before going live (see [Deployment](#deployment)).
 
 ## Environment Variables
 
 | Variable | Location | Purpose |
 |---|---|---|
-| `VITE_SUPABASE_URL` | `.env` | Supabase project URL, shipped to the browser |
-| `VITE_SUPABASE_ANON_KEY` | `.env` | **Public** anon key — safe to ship to the browser |
-| `VITE_APP_ENV` | `.env` | `development` / `production` |
-| `VITE_LOGIN_RATE_LIMIT` | `.env` | Login attempts per window (default 5) |
-| `VITE_LOGIN_RATE_WINDOW_MS` | `.env` | Login window length (default 60000 ms) |
-| `VITE_LOGIN_SOFT_LIMIT` | `.env` | Soft-limit before the bucket fully blocks (default 7) |
-| `VITE_BOT_PROTECTION_ENABLED` | `.env` | Enable honeypot + captcha checks |
-| `VITE_RECAPTCHA_V3_SITE_KEY` | `.env` | reCAPTCHA v3 site key |
-| `VITE_TURNSTILE_SITE_KEY` | `.env` | Cloudflare Turnstile site key |
-| `VITE_HONEYPOT_FIELD_NAME` | `.env` | Hidden form field name (default `website`) |
-| `SUPABASE_URL` | `.env.seed` | Supabase project URL (server-side only) |
-| `SUPABASE_SERVICE_ROLE_KEY` | `.env.seed` | **Admin-only** — never shipped to the browser, never committed |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_FULL_NAME` | `.env.seed` | Admin seed account |
+|| `VITE_SUPABASE_URL` | `.env` | Supabase project URL, shipped to the browser |
+|| `VITE_SUPABASE_ANON_KEY` | `.env` | **Public** anon key — safe to ship to the browser |
+|| `VITE_APP_ENV` | `.env` | `development` / `production` |
+|| `SUPABASE_URL` | `.env.seed` | Supabase project URL (server-side only) |
+|| `SUPABASE_SERVICE_ROLE_KEY` | `.env.seed` | **Admin-only** — never shipped to the browser, never committed |
+|| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_FULL_NAME` | `.env.seed` | Admin seed account |
 
 ## Database
 
@@ -184,19 +180,15 @@ financial amounts remain integers.
 | 5 | Encrypt sensitive data | Implemented | `pgcrypto` enabled in `0004`; use it for symmetric encryption of sensitive columns. |
 | 6 | Enforce server-side auth | Implemented (server-side) | Supabase Auth + RLS; the SPA guards routes with `ProtectedRoute.tsx`. |
 | 7 | Lock record access | Implemented | RLS restricts reads to authenticated users and writes to `admin`. |
-|| 8 | Block field tampering | Implemented | Zod validation + PostgreSQL `CHECK` constraints + RLS. |
-|| 9 | Secure session cookies | Out of repo scope | Cookie flags (`Secure`, `SameSite=Lax`, `HttpOnly`) are set in Supabase `Authentication → Settings → Cookie Configuration`. This repository does not control them. |
-|| 10 | Hash passwords | Implemented | Supabase Auth hashes at rest; `updatePassword` / `changePassword` route through `updateUser`. |
-|| 11 | Rate limit login | Implemented (client-side only) | Token bucket in `src/lib/rate-limit.ts`. Server-side / IP-based rate limiting is configured out-of-repo in the Supabase deployment. |
-|| 12 | Add bot protection | Implemented (frontend config only) | Honeypot + captcha config in `src/lib/bot-protection.ts`. Token verification is performed out-of-repo by the Supabase deployment, not this repository. |
-|| 13 | Parameterize queries | Implemented | Supabase query builder only; no SQL string interpolation. |
-| 14 | Validate all input | Implemented | Zod schemas + PostgreSQL `CHECK` constraints. |
-| 15 | Escape user content | Implemented | React default escaping; CSV exports guard against formula injection. |
-| 16 | Restrict file uploads | N/A | No upload widget exists. If added, enforce extensions, MIME types, and size limits. |
-| 17 | Trim API responses | Implemented | `.limit()` on list queries (50–100 rows); explicit selects. |
-| 18 | Add security headers | Action required | Headers are defined in `src/lib/security-headers.ts`; apply them in the reverse proxy. |
-| 19 | Force HTTPS | Action required | Terminate TLS at the hosting layer; HSTS configured in `security-headers.ts`. |
-|| 20 | Scan dependencies | Implemented | `npm audit`; 0 critical, 0 high, 6 moderate (fixable via `npm update`). |
+||| 8 | Hash passwords | Implemented | Supabase Auth hashes at rest; `updatePassword` / `changePassword` route through `updateUser`. |
+||| 9 | Parameterize queries | Implemented | Supabase query builder only; no SQL string interpolation. |
+||| 10 | Validate all input | Implemented | Zod schemas + PostgreSQL `CHECK` constraints. |
+||| 11 | Escape user content | Implemented | React default escaping; CSV exports guard against formula injection. |
+||| 12 | Restrict file uploads | N/A | No upload widget exists. If added, enforce extensions, MIME types, and size limits. |
+||| 13 | Trim API responses | Implemented | `.limit()` on list queries (50–100 rows); explicit selects. |
+||| 14 | Add security headers | Action required | Headers are defined in `src/lib/security-headers.ts`; apply them in the reverse proxy. |
+||| 15 | Force HTTPS | Action required | Terminate TLS at the hosting layer; HSTS configured in `security-headers.ts`. |
+||| 16 | Scan dependencies | Implemented | `npm audit`; 0 critical, 0 high, 6 moderate (fixable via `npm update`). |
 
 ## Manual RLS checklist (proof that anon cannot read or write anything)
 

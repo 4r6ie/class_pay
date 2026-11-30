@@ -1,0 +1,26 @@
+# Keep-Alive: pings the deployed app on a free GitHub Actions cron so the
+# Vercel / Netlify project stays awake. Supabase Free pauses projects after
+# ~7 days of inactivity, so this prevents the hosting layer from going idle
+# and preserved a warm connection path to the database.
+#
+# NOTE: This is an OPTIONAL free-activity guard. It does NOT create database
+# backups, and it does NOT replace Point-in-Time Recovery (PITR). See the
+# README "Backup & Restore" section for the manual JSON export/restore flow.
+
+name: Keep-Alive
+
+on:
+  schedule:
+    # Every 5 minutes — more than frequent enough to keep the project warm.
+    - cron: '*/5 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the app URL
+        run: |
+          # Replace with your actual production URL (https://your-domain.com).
+          # A 2xx/3xx response is enough to keep the project awake.
+          curl --fail --silent --show-error --max-time 15 https://your-domain.com >/dev/null

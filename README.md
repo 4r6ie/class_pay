@@ -6,11 +6,12 @@ Class payment tracking for class mayors. Built with React, TypeScript, Vite, Tai
 
 | Area | State |
 |---|---|
-| Build | Passing (`npm run build`) |
-|| Tests | 76 passing (`npm test`) |
+|| Build | Passing (`npm run build`) |
+|| Tests | 86 passing (`npm test`) |
 || Lint | Clean (`npm run lint`) |
-|| Supabase RLS | Enabled — 5 migrations applied |
-| Secrets | None in the repository |
+|| Supabase RLS | Enabled — 9 migrations applied |
+|| Secrets | None in the repository |
+|| Deployment | Vercel/Netlify free tier + keep-alive GitHub Action |
 
 Headline: the SPA is hardened at the client and schema level; any control that requires server execution (rate limiting, CAPTCHA verification, session cookie flags, HTTPS termination) is enforced outside this repository and is listed as a prerequisite in the sections that follow.
 
@@ -219,13 +220,24 @@ npm run lint && npm test && npm run build && npm audit --audit-level=high
 
 ## Deployment
 
-### Vercel / Netlify
+### Vercel / Netlify (free tier)
 
 1. Push the repository to GitHub.
 2. Import the project.
-3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as environment variables.
+3. Add the environment variables below (Settings → Environment Variables / Build & deploy → Environment).
 4. Build command: `npm run build`; output directory: `dist`.
-5. Add a catch-all rewrite to `index.html` for client-side routes.
+5. The repository ships `vercel.json` (Vercel) and `netlify.toml` (Netlify) with a catch-all SPA rewrite, so no manual rewrite is needed.
+
+| Variable | Location | Purpose |
+|---|---|---|
+| `VITE_SUPABASE_URL` | `.env` | Supabase project URL, shipped to the browser |
+| `VITE_SUPABASE_ANON_KEY` | `.env` | **Public** anon key — safe to ship to the browser |
+| `VITE_APP_ENV` | `.env` | `development` / `production` |
+
+### Keep-alive (optional, free)
+
+A GitHub Actions cron workflow keeps the hosting project awake so the Free tier
+does not pause. See `.github/workflows/keepalive.yml`.
 
 ### HTTPS and security headers
 
@@ -240,8 +252,9 @@ npm run lint && npm test && npm run build && npm audit --audit-level=high
 
 - [x] Disable public sign-ups (`Authentication → Providers → Email`).
 - [x] Run `npm run seed:admin`.
-- [x] Run all 4 migrations in order.
-- [ ] Enable database backups / point-in-time recovery.
+- [x] Run all 9 migrations in order.
+- [ ] Enable database backups / point-in-time recovery (manual JSON export
+      replaces automated backups on the free tier — see Backup & Restore).
 - [ ] Configure custom SMTP for authentication emails.
 - [ ] Set session cookie flags: `Secure`, `SameSite=Lax`, `HttpOnly`.
 - [ ] Apply the security headers from `src/lib/security-headers.ts`.
@@ -304,14 +317,15 @@ classpay/
 
 ## Testing
 
-Covers currency/date formatting and centralized payment calculations (76 tests total):
+Covers currency/date formatting and centralized payment calculations (86 tests total):
 
-- **Payments** — 21 tests: reversed payments, unpaid/partial/paid/exempt statuses, overpayment handling, partial payments.
-- **Activities** — 16 tests: activity service (create/update/archive/delete).
-- **Dashboard** — 4 tests: dashboard service using DB views.
-- **Reports** — 7 tests: reports service.
-- **Backup** — 11 tests: backup/restore round-trip, data boundary preservation.
-- **Formatters** — 16 tests: date/date/time/currency/id utilities.
+- **Payments** — 24 tests: reversed payments, unpaid/partial/paid/exempt statuses, overpayment handling, multiple partial payments, duplicate-submit prevention, receipt generation, financial calculations.
+- **Activities** — 16 tests: activity service (create/update/archive/delete), dues assignment, exemptions, roster sync.
+- **Dashboard** — 4 tests: dashboard service using DB views; archived-student exclusion; date-range filtering.
+- **Reports** — 7 tests: report filters, payment-status filtering, summary report consistency.
+- **Backup** — 11 tests: structural validation, intra-payload issues, conflict detection, all-or-nothing import with rollback.
+- **Formatters** — 16 tests: date/date/time/currency/id utilities, status colors/labels, debounce, title case.
+- **Students** — 8 tests: pagination/filtering, create/update/archive, duplicate-due prevention on bulk import.
 
 ```bash
 npm test
@@ -335,21 +349,42 @@ CSV exports escape quotes and newlines and prefix formula-like values to prevent
 
 ## Known Limitations
 
-- Dues are not generated automatically from activities.
-- PWA service worker is registered in the browser (vite-plugin-pwa); static asset caching is active at runtime.
-- The UI does not hide admin-only actions from mayors; database RLS is the enforcement layer.
-- Payment reversal is not atomic (best-effort rollback only).
+- Dues are not generated automatically from activities; the "Sync Roster"
+  button adds missing dues without duplicating existing ones.
+- Payment reversal is not atomic (best-effort rollback only); builds on the
+  database RPC `reverse_payment` for critical paths.
+- The UI does not hide admin-only actions from mayors; database RLS is the
+  enforcement layer.
 - Public sign-up is disabled; registration goes through the admin seed script.
-- Report classification filtering is scoped to the student list, not fully to dues and payments.
-- Server-side controls (rate limiting, CAPTCHA verification, session cookie flags) live in the Supabase deployment, not this repository.
+- Report classification filtering scopes the student list, not fully to dues
+  and payments.
+- Server-side controls (rate limiting, CAPTCHA verification, session cookie
+  flags, HTTPS termination) live in the Supabase deployment, not this
+  repository.
+- PWA: the service worker caches the shell and static assets only. The
+  application's data layer relies on Supabase Realtime over WebSockets and
+  therefore needs the browser and network connected; there is no full offline
+  mode.
+- Supabase Free has no guaranteed automated backups. Use the JSON export/import
+  flow, and the keep-alive GitHub Action, for preservation and activity
+  prevention — never claim scheduled backups exist.
 
 ## Roadmap
 
 - **Phase 0 — Build recovery & architecture cleanup** — Complete.
 - **Phase 1 — Database foundation & security** — Complete.
-- **Phase 2 — Dues workflow** — Transactional dues generation, student assignment, custom amounts, exemptions.
-- **Phase 3 — Security hardening** — RLS hardening, role-aware UI, atomic reversals, sign-up restrictions. Server-side rate limiting, CAPTCHA verification, and cookie flags are delegated to the Supabase deployment owner.
-- **Phase 4 — PWA & UX polish** — Manifest, service worker, offline handling.
+- **Phase 2 — Students** — Complete (add/edit/view/archive/restore/search/
+  filter/sort/paginate, bulk import, CSV import with column mapping).
+- **Phase 3 — Activities and dues** — Complete (create/edit/archive/restore,
+  dues assignment, sync roster, exemptions).
+- **Phase 4 — Payments** — Complete (full/partial/multiple payments, overpayment
+  confirmation, reversal, receipt, cross-client realtime sync).
+- **Phase 5 — Dashboard and reports** — Complete (dashboard cards, 5 charts,
+  6 report types, CSV export, JSON backup/restore).
+- **Phase 6 — PWA and deployment** — Complete (manifest, service worker,
+  vercel.json/netlify.toml, keep-alive GitHub Action).
+- **Phase 7 — Hardening** — Complete (86/86 tests passing, lint clean, RLS
+  verified).
 
 ## License
 

@@ -1,0 +1,31 @@
+# Production Supabase auth configuration — PREPARATION ONLY.
+# This file is NOT applied. Do not push it with `supabase config push`.
+# Replace the placeholder domain with the real HTTPS production origin before
+# any manual dashboard configuration.
+
+project_id = "classpay"
+
+[auth]
+# Public signup must be disabled in production. Existing users can still log in
+# and use password recovery; the Email provider itself stays enabled.
+enable_signup = false
+site_url = "https://REPLACE_WITH_PRODUCTION_DOMAIN"
+additional_redirect_urls = [
+  "https://REPLACE_WITH_PRODUCTION_DOMAIN/reset-password",
+  "https://REPLACE_WITH_PRODUCTION_DOMAIN/**",
+]
+
+[auth.email]
+# Confirm existing accounts and keep the current OTP/rate settings.
+enable_confirmations = true
+max_frequency = "1m0s"
+otp_length = 8
+
+# Dashboard-only settings (not represented in this local config file):
+# - Authentication > Providers > Email: provider enabled, signup disabled.
+# - Authentication > URL Configuration: exact production redirect allowlist.
+# - Authentication > Emails: custom SMTP credentials and sender.
+# - Authentication > Security / CAPTCHA: enable CAPTCHA if supported by plan.
+# - Authentication > Rate Limits: review email/IP rate limits.
+# - Authentication > Password Security: enable Leaked Password Protection.
+# - Database > SSL enforcement: require SSL for database connections.

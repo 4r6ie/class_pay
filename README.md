@@ -7,7 +7,7 @@ Class payment tracking for class mayors. Built with React, TypeScript, Vite, Tai
 | Area | State |
 |---|---|
 || Build | Passing (`npm run build`) |
-|| Tests | 86 passing (`npm test`) |
+|| Tests | 85 passing (`npm test`) |
 || Lint | Clean (`npm run lint`) |
 || Supabase RLS | Enabled — 9 migrations applied |
 || Secrets | None in the repository |
@@ -340,7 +340,7 @@ classpay/
 
 ## Testing
 
-Covers currency/date formatting and centralized payment calculations (86 tests total):
+Covers currency/date formatting and centralized payment calculations (85 tests total):
 
 - **Payments** — 24 tests: reversed payments, unpaid/partial/paid/exempt statuses, overpayment handling, multiple partial payments, duplicate-submit prevention, receipt generation, financial calculations.
 - **Activities** — 16 tests: activity service (create/update/archive/delete), dues assignment, exemptions, roster sync.
@@ -406,7 +406,7 @@ CSV exports escape quotes and newlines and prefix formula-like values to prevent
   6 report types, CSV export, JSON backup/restore).
 - **Phase 6 — PWA and deployment** — Complete (manifest, service worker,
   vercel.json/netlify.toml, keep-alive GitHub Action).
-- **Phase 7 — Hardening** — Complete (86/86 tests passing, lint clean, RLS
+- **Phase 7 — Hardening** — Complete (85/85 tests passing, lint clean, RLS
   verified).
 
 ## License

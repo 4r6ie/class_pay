@@ -44,20 +44,21 @@ export class DashboardService {
       activeStudentsResult,
       activitiesResult,
       activityProgressResult,
-      dueBalancesResult,
       monthlyPaymentsResult,
       topBalancesResult,
       recentPaymentsResult,
     ] = await Promise.all([
       supabase.from('v_student_totals').select('*'),
-      supabase.from('students').select('id, last_name, first_name').eq('is_archived', false),
+      supabase
+        .from('students')
+        .select('id, last_name, first_name, middle_name')
+        .eq('is_archived', false),
       supabase
         .from('collection_activities')
         .select('*')
         .eq('is_active', true)
         .eq('is_archived', false),
       supabase.from('v_activity_progress').select('*'),
-      supabase.from('v_due_balances').select('*'),
       this.getMonthlyPaymentTotals({ dateFrom, dateTo }),
       this.getTopOutstandingBalances(),
       this.getRecentPayments(),
@@ -68,7 +69,6 @@ export class DashboardService {
       activeStudentsResult.error ||
       activitiesResult.error ||
       activityProgressResult.error ||
-      dueBalancesResult.error ||
       monthlyPaymentsResult.error ||
       topBalancesResult.error ||
       recentPaymentsResult.error ||
@@ -120,24 +120,32 @@ export class DashboardService {
       partial_count: entry.partial_count,
       unpaid_count: entry.unpaid_count,
       exempt_count: entry.exempt_count,
-      progress_percentage: entry.progress_percentage ?? 0,
+      // Older view definitions did not expose progress_percentage.
+      progress_percentage:
+        entry.progress_percentage ??
+        (entry.total_due > 0
+          ? Math.min(100, Math.round((entry.total_collected / entry.total_due) * 100))
+          : 0),
     }));
 
     const topOutstandingBalances = topBalancesSource
-      .filter((entry) => activeStudentIds.has(entry.student_id))
+      .filter(
+        (entry) =>
+          activeStudentIds.has(entry.student_id) && activeActivityIds.has(entry.activity_id)
+      )
       .sort((a, b) => b.balance - a.balance)
       .slice(0, 10)
-      .map((entry) => ({
-        student_id: entry.student_id,
-        student_name:
-          activeStudentsMap.get(entry.student_id)?.last_name ??
-          activeStudentsMap.get(entry.student_id)?.first_name ??
-          'Unknown',
-        activity_name: activeActivitiesMap.get(entry.activity_id)?.name ?? 'Unknown',
-        balance: entry.balance,
-        amount_due: entry.amount_due,
-        total_paid: entry.total_paid,
-      }));
+      .map((entry) => {
+        const student = activeStudentsMap.get(entry.student_id);
+        return {
+          student_id: entry.student_id,
+          student_name: student ? fullName(student) : 'Unknown',
+          activity_name: activeActivitiesMap.get(entry.activity_id)?.name ?? 'Unknown',
+          balance: entry.balance,
+          amount_due: entry.amount_due,
+          total_paid: entry.total_paid,
+        };
+      });
 
     const data: DashboardStats = {
       total_active_students: totalActiveStudents,
@@ -167,7 +175,8 @@ export class DashboardService {
     if (dateFrom) query = query.gte('payment_date', dateFrom);
     if (dateTo) query = query.lte('payment_date', dateTo);
 
-    const { data } = await query.order('payment_date', { ascending: true });
+    const { data, error } = await query.order('payment_date', { ascending: true });
+    if (error) return { data: null, error };
 
     const buckets = new Map<string, { collected: number; count: number }>();
     for (const payment of data || []) {
@@ -210,7 +219,7 @@ export class DashboardService {
   }
 
   private async getRecentPayments() {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('payments')
       .select(
         '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
@@ -220,13 +229,19 @@ export class DashboardService {
       .limit(10);
     return {
       data: (data || []) as PaymentWithRelations[],
-      error: null,
+      error,
     };
   }
 }
 
 function sum(values: number[]): number {
   return values.reduce((acc, value) => acc + value, 0);
+}
+
+function fullName(student: Pick<Student, 'last_name' | 'first_name' | 'middle_name'>): string {
+  return [student.last_name, student.first_name, student.middle_name]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .join(' ');
 }
 
 export const dashboardService = new DashboardService();

@@ -244,6 +244,9 @@ describe('ReportsService', () => {
       paymentMethod: 'gcash',
     };
 
+    mockResponse('students', [studentA, studentB]);
+    mockResponse('collection_activities', [activitySchool, activityLibrary]);
+    mockResponse('student_dues', [dueA, dueB, dueC]);
     mockResponse('payments', [paymentP2]);
 
     const result = await reportsService.getReportData(filters);
@@ -258,10 +261,13 @@ describe('ReportsService', () => {
       paymentStatus: 'paid',
     };
 
+    mockResponse('students', [studentA, studentB]);
+    mockResponse('collection_activities', [activitySchool, activityLibrary]);
     mockResponse('student_dues', [dueA, dueB, dueC]);
     mockResponse('payments', [paymentP1, paymentP2]);
 
     const result = await reportsService.getReportData(filters);
+    console.log('DEBUG-paymentStatus-paid', JSON.stringify(result.data?.payments));
 
     // due-a is partial (4000/10000), due-b is paid (5000/5000), due-c is exempt.
     // paymentStatus='paid' keeps only payments whose due is paid.
@@ -275,6 +281,8 @@ describe('ReportsService', () => {
       paymentStatus: 'partial',
     };
 
+    mockResponse('students', [studentA, studentB]);
+    mockResponse('collection_activities', [activitySchool, activityLibrary]);
     mockResponse('student_dues', [dueA, dueB, dueC]);
     mockResponse('payments', [paymentP1, paymentP2]);
 
@@ -290,6 +298,8 @@ describe('ReportsService', () => {
       paymentStatus: 'all',
     };
 
+    mockResponse('students', [studentA, studentB]);
+    mockResponse('collection_activities', [activitySchool, activityLibrary]);
     mockResponse('student_dues', [dueA, dueB, dueC]);
     mockResponse('payments', [paymentP1, paymentP2]);
 

@@ -10,7 +10,7 @@ function makeActivity(overrides: Partial<CollectionActivity> = {}): CollectionAc
     id: 'act-1',
     name: 'School Supplies',
     description: null,
-    default_amount_due: 5000,
+    default_amount_due: 1000,
     deadline: null,
     is_active: true,
     is_archived: false,
@@ -221,9 +221,9 @@ describe('ActivitiesService.createActivityWithAssignment', () => {
     expect(insert('student_dues')[0].student_id).toBe('s-1');
   });
 
-  it('fails when no eligible students are found and rolls back the activity', async () => {
+  it('creates an activity without eligible students (dues added later via syncRoster)', async () => {
     const data: CreateActivityWithAssignmentData = {
-      name: 'No Students',
+      name: 'School Supplies',
       default_amount_due: 1000,
       student_assignment: { mode: 'all_active' },
     };
@@ -233,11 +233,27 @@ describe('ActivitiesService.createActivityWithAssignment', () => {
 
     const result = await activitiesService.createActivityWithAssignment(data);
 
-    expect(result.data).toBeNull();
-    expect(result.error).toBeInstanceOf(Error);
-    expect(result.error!.message).toContain('no applicable students');
+    expect(result.data).not.toBeNull();
+    expect(result.data!.name).toBe('School Supplies');
+    expect(result.data!.default_amount_due).toBe(1000);
+    expect(result.error).toBeNull();
+    expect(call('collection_activities', 'delete')).toHaveLength(0);
+  });
 
-    expect(call('collection_activities', 'delete')).toHaveLength(1);
+  it('creates no dues when no eligible students exist', async () => {
+    const data: CreateActivityWithAssignmentData = {
+      name: 'School Supplies',
+      default_amount_due: 1000,
+      student_assignment: { mode: 'all_active' },
+    };
+
+    mockResponse('collection_activities', 'single', makeActivity());
+    mockResponse('students', 'select', [], null);
+
+    const result = await activitiesService.createActivityWithAssignment(data);
+
+    expect(result.data).not.toBeNull();
+    expect(call('student_dues', 'insert')).toHaveLength(0);
   });
 
   it('creates no dues when the bulk insert is rejected (unique constraint) and rolls back the activity', async () => {

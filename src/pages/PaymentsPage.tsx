@@ -64,7 +64,12 @@ export function PaymentsPage() {
   const [viewingPayment, setViewingPayment] = useState<PaymentWithRelations | null>(null);
   const [reversingPayment, setReversingPayment] = useState<PaymentWithRelations | null>(null);
   const [reverseReason, setReverseReason] = useState('');
-  const [overpaymentConfirm, setOverpaymentConfirm] = useState<{ due: StudentDueWithRelations; amount: number } | null>(null);
+  const [overpaymentConfirm, setOverpaymentConfirm] = useState<{
+    due: StudentDueWithRelations;
+    amount: number;
+    form: PaymentForm;
+  } | null>(null);
+  const [receiptBalance, setReceiptBalance] = useState<number | null>(null);
 
   const createForm = useForm<PaymentForm>({
     resolver: zodResolver(paymentSchema),
@@ -92,7 +97,7 @@ export function PaymentsPage() {
   };
 
   const latestPaymentForDue = (dueId: string) => {
-    return payments.find((payment) => payment.student_due_id === dueId);
+    return payments.find((payment) => payment.student_due_id === dueId && !payment.is_reversed);
   };
 
   const payableStudentDues = studentDues.filter(
@@ -129,7 +134,7 @@ export function PaymentsPage() {
       }
 
       if (amount > status.remaining_balance) {
-        setOverpaymentConfirm({ due, amount });
+        setOverpaymentConfirm({ due, amount, form: data });
         return;
       }
 
@@ -154,21 +159,25 @@ export function PaymentsPage() {
 
   const handleConfirmOverpayment = async () => {
     if (!overpaymentConfirm) return;
-    const { due, amount } = overpaymentConfirm;
+    const { due, amount, form } = overpaymentConfirm;
 
     try {
       const { error: recordError } = await recordPayment({
         student_due_id: due.id,
         amount,
-        payment_method: 'cash',
-        reference_number: null,
-        notes: 'Overpayment recorded',
-        payment_date: new Date().toISOString().split('T')[0],
+        // Preserve exactly what the user entered; the previous code replaced
+        // the method, date, reference, and notes with hard-coded values.
+        payment_method: form.payment_method,
+        reference_number: form.reference_number || null,
+        notes: form.notes || 'Overpayment recorded',
+        payment_date: form.payment_date,
       });
 
       if (recordError) throw recordError;
 
       setOverpaymentConfirm(null);
+      createForm.reset(emptyPaymentForm());
+      setCreatingPayment(false);
       showToast('Payment recorded (overpayment)', 'success');
       await fetchPayments();
     } catch (err) {

@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import type {
+  Payment,
   PaymentMethod,
   PaymentWithRelations,
   StudentDueWithRelations,
@@ -84,6 +85,15 @@ export class PaymentsService {
       data: (data || []) as PaymentWithRelations[],
       error,
     };
+  }
+
+  /** Every payment for one due, including reversed rows (callers filter). */
+  async getPaymentsForDue(studentDueId: string) {
+    const { data, error } = await supabase
+      .from('payments')
+      .select('id, student_due_id, amount, is_reversed')
+      .eq('student_due_id', studentDueId);
+    return { data: (data || []) as Pick<Payment, 'id' | 'student_due_id' | 'amount' | 'is_reversed'>[], error };
   }
 
   async recordPayment(data: CreatePaymentData) {

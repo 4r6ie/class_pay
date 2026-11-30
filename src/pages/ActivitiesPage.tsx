@@ -20,12 +20,23 @@ const activitySchema = z.object({
   default_amount_due: z.string().min(1, 'Amount is required').refine(val => parseCurrency(val) > 0, 'Amount must be greater than 0'),
   deadline: z.string().optional(),
   is_active: z.boolean(),
+  assign_to_students: z.boolean().optional(),
 });
 
 type ActivityForm = z.infer<typeof activitySchema>;
 
 export function ActivitiesPage() {
-  const { activities, loading, error, fetchActivities, createActivity, updateActivity, archiveActivity, deleteActivity } = useActivities();
+  const {
+    activities,
+    loading,
+    error,
+    fetchActivities,
+    createActivity,
+    createActivityWithAssignment,
+    updateActivity,
+    archiveActivity,
+    deleteActivity,
+  } = useActivities();
   const { showToast } = useToast();
   const [showArchived, setShowArchived] = useState(false);
   const [creatingActivity, setCreatingActivity] = useState(false);
@@ -42,6 +53,7 @@ export function ActivitiesPage() {
       default_amount_due: '',
       deadline: '',
       is_active: true,
+      assign_to_students: true,
     },
   });
 
@@ -55,21 +67,41 @@ export function ActivitiesPage() {
 
   const handleCreate = async (data: ActivityForm) => {
     try {
-      const { error: createError } = await createActivity({
+      const payload = {
         name: data.name,
         description: data.description || null,
         default_amount_due: parseCurrency(data.default_amount_due),
         deadline: data.deadline || null,
         is_active: data.is_active,
-      });
+      };
+
+      const { error: createError } =
+        data.assign_to_students === false
+          ? await createActivity(payload)
+          : await createActivityWithAssignment({
+              ...payload,
+              student_assignment: { mode: 'all_active' },
+            });
 
       if (createError) throw createError;
-      createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true });
+      createForm.reset({
+        name: '',
+        description: '',
+        default_amount_due: '',
+        deadline: '',
+        is_active: true,
+        assign_to_students: true,
+      });
       setCreatingActivity(false);
-      showToast('Activity created successfully', 'success');
+      showToast(
+        data.assign_to_students === false
+          ? 'Activity created without dues'
+          : 'Activity created and assigned to active students',
+        'success'
+      );
     } catch (err) {
       console.error('Error creating activity:', err);
-      showToast('Failed to create activity', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to create activity', 'error');
     }
   };
 
@@ -101,7 +133,7 @@ export function ActivitiesPage() {
       showToast('Activity updated successfully', 'success');
     } catch (err) {
       console.error('Error updating activity:', err);
-      showToast('Failed to update activity', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to update activity', 'error');
     }
   };
 
@@ -115,7 +147,7 @@ export function ActivitiesPage() {
       showToast('Activity archived successfully', 'success');
     } catch (err) {
       console.error('Error archiving activity:', err);
-      showToast('Failed to archive activity', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to archive activity', 'error');
     }
   };
 
@@ -129,7 +161,7 @@ export function ActivitiesPage() {
       showToast('Activity deleted permanently', 'success');
     } catch (err) {
       console.error('Error deleting activity:', err);
-      showToast('Failed to delete activity', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to delete activity', 'error');
     }
   };
 
@@ -281,7 +313,7 @@ export function ActivitiesPage() {
       {/* Create Activity Modal */}
       <Modal
         isOpen={creatingActivity}
-        onClose={() => { createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true }); setCreatingActivity(false); }}
+        onClose={() => { createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true, assign_to_students: true }); setCreatingActivity(false); }}
         title="Create Collection Activity"
         size="lg"
       >
@@ -320,8 +352,22 @@ export function ActivitiesPage() {
               Active (available for payment recording)
             </label>
           </div>
+          <div className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              id="assign_to_students"
+              {...createForm.register('assign_to_students')}
+              className="mt-0.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            <label htmlFor="assign_to_students" className="text-sm text-gray-700">
+              Create a due for every active student using this amount
+              <span className="block text-xs text-gray-400">
+                Uncheck to create the activity only. You can assign dues later.
+              </span>
+            </label>
+          </div>
           <div className="flex justify-end gap-3 pt-4">
-            <Button type="button" variant="ghost" onClick={() => { createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true }); setCreatingActivity(false); }}>
+            <Button type="button" variant="ghost" onClick={() => { createForm.reset({ name: '', description: '', default_amount_due: '', deadline: '', is_active: true, assign_to_students: true }); setCreatingActivity(false); }}>
               Cancel
             </Button>
             <Button type="submit">Create Activity</Button>
@@ -397,7 +443,7 @@ export function ActivitiesPage() {
         onClose={() => setDeletingActivity(null)}
         onConfirm={handleDelete}
         title="Delete Activity Permanently"
-        message={`Are you sure you want to permanently delete "${deletingActivity?.name}"? This action cannot be undone and will remove all associated payment records.`}
+        message={`Are you sure you want to permanently delete "${deletingActivity?.name}"? Deletion is only allowed when the activity has no assigned dues or payments; archive it instead to keep history. This action cannot be undone.`}
         confirmText="Delete"
         cancelText="Cancel"
         variant="destructive"

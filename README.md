@@ -7,7 +7,7 @@ Class payment tracking for class mayors. Built with React, TypeScript, Vite, Tai
 | Area | State |
 |---|---|
 | Build | Passing (`npm run build`) |
-|| Tests | 75 passing (`npm test`) |
+|| Tests | 76 passing (`npm test`) |
 || Lint | Clean (`npm run lint`) |
 || Supabase RLS | Enabled — 5 migrations applied |
 | Secrets | None in the repository |
@@ -304,7 +304,7 @@ classpay/
 
 ## Testing
 
-Covers currency/date formatting and centralized payment calculations (75 tests total):
+Covers currency/date formatting and centralized payment calculations (76 tests total):
 
 - **Payments** — 21 tests: reversed payments, unpaid/partial/paid/exempt statuses, overpayment handling, partial payments.
 - **Activities** — 16 tests: activity service (create/update/archive/delete).

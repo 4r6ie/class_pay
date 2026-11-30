@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStudents } from '@/hooks/useStudents';
 import { Card } from '../components/ui/Card';
 import {
@@ -30,6 +30,7 @@ import {
   Inbox,
   FileText,
   MoreHorizontal,
+  Upload,
 } from 'lucide-react';
 import { StudentForm } from './StudentForm';
 import { BulkAddStudentsModal } from './BulkAddStudentsModal';
@@ -43,6 +44,8 @@ import {
   type CollectionActivity,
 } from '@/types';
 import { studentsService } from '@/services/students';
+import { reportsService } from '@/services/reports';
+import { formatCurrency } from '@/utils/formatters';
 
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(false);
@@ -91,30 +94,34 @@ export function StudentsPage() {
   const {
     students,
     loading,
+    error,
     activeLoading,
     activeError,
     activeActivities,
     page,
     totalRecords,
     totalPages,
+    searchQuery,
+    stats,
+    statsLoading,
+    statsError,
     classificationFilter,
     isArchivedFilter,
     sortField,
     sortDirection,
+    setSearchQuery,
     setClassificationFilter,
     setIsArchivedFilter,
     setSortField,
     setSortDirection,
     setPage: setPageSafe,
     recordBulkImport,
-    fetchStudents,
     refresh,
     fetchActiveActivities,
     archiveStudent,
     restoreStudent,
   } = useStudents();
 
-  const [searchQuery, setSearchQuery] = useState('');
   const [viewingStudent, setViewingStudent] = useState<Student | null>(null);
   const [creatingStudent, setCreatingStudent] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
@@ -122,46 +129,19 @@ export function StudentsPage() {
   const [restoringStudent, setRestoringStudent] = useState<Student | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [activityPrompt, setActivityPrompt] = useState<CollectionActivity[] | null>(null);
-  const [assignAllActivities, setAssignAllActivities] = useState(true);
-  const promptResolve = useRef<((assign: boolean | null) => void) | null>(null);
-
-  const activeStudents = useMemo(() => students.filter((s) => !s.is_archived), [students]);
-  const archivedStudents = useMemo(() => students.filter((s) => s.is_archived).length, [students]);
+  const [selectedActivityIds, setSelectedActivityIds] = useState<string[]>([]);
+  const promptResolve = useRef<((assign: string[] | null) => void) | null>(null);
+  const [createFormKey, setCreateFormKey] = useState(0);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
-    fetchStudents();
-    fetchActiveActivities();
-  }, [fetchStudents, fetchActiveActivities]);
+    void fetchActiveActivities();
+  }, [fetchActiveActivities]);
 
-  const filteredStudents = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return students.filter((student) => {
-      if (classificationFilter !== 'all' && student.classification !== classificationFilter) return false;
-      if (isArchivedFilter === 'archived' && !student.is_archived) return false;
-      if (isArchivedFilter === 'active' && student.is_archived) return false;
-      if (query) {
-        const fullName = `${student.last_name} ${student.first_name} ${student.middle_name ?? ''}`.toLowerCase();
-        const studentNumber = student.student_number?.toString() || '';
-        if (!fullName.includes(query) && !studentNumber.includes(query)) return false;
-      }
-      return true;
-    });
-  }, [students, searchQuery, classificationFilter, isArchivedFilter]);
-
-  const sortedStudents = useMemo(() => {
-    return [...filteredStudents].sort((a, b) => {
-      const aValue = a[sortField];
-      const bValue = b[sortField];
-      if (aValue === null || aValue === undefined) return 1;
-      if (bValue === null || bValue === undefined) return -1;
-      if (typeof aValue === 'number' && typeof bValue === 'number') {
-        return sortDirection === 'asc' ? aValue - bValue : bValue - aValue;
-      }
-      return sortDirection === 'asc'
-        ? String(aValue).localeCompare(String(bValue))
-        : String(bValue).localeCompare(String(aValue));
-    });
-  }, [filteredStudents, sortField, sortDirection]);
+  const activeStudentCount = stats?.active ?? 0;
+  const archivedStudentCount = stats?.archived ?? 0;
+  const totalStudentCount = stats?.total ?? totalRecords;
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -181,6 +161,7 @@ export function StudentsPage() {
   const closeView = () => setViewingStudent(null);
   const openCreateModal = () => {
     setFormError(null);
+    setCreateFormKey((key) => key + 1);
     setCreatingStudent(true);
   };
   const closeCreateModal = () => {
@@ -217,33 +198,38 @@ export function StudentsPage() {
   const handleCreateSave = async (data: StudentFormData, saveAndAddAnother: boolean) => {
     setFormError(null);
     const createData = toCreateData(data);
-    const activityIds = activeActivities.map((a) => a.id);
-    const assignToActivities = await askActivityQuestion(activeActivities);
-    if (assignToActivities === null) return;
 
-    let error = null;
-    if (assignToActivities && activityIds.length > 0) {
-      const result = await studentsService.createStudentAndAssignActivities(createData, activityIds);
-      error = result.error;
-    } else {
-      const result = await studentsService.createStudent(createData);
-      error = result.error;
+    let selectedIds: string[] = [];
+    if (activeActivities.length > 0) {
+      const answer = await askActivityQuestion(activeActivities);
+      if (answer === null) return;
+      selectedIds = answer;
     }
 
-    if (error) {
-      setFormError(error.message);
+    const result =
+      selectedIds.length > 0
+        ? await studentsService.createStudentAndAssignActivities(createData, selectedIds)
+        : await studentsService.createStudent(createData);
+
+    if (result.error) {
+      setFormError(result.error.message);
       return;
     }
 
-    if (!saveAndAddAnother) {
+    if (saveAndAddAnother) {
+      // Remount the form so its internal state is cleared for the next entry.
+      setCreateFormKey((key) => key + 1);
+      await refresh();
+    } else {
       setCreatingStudent(false);
       await refresh();
     }
   };
 
-  const askActivityQuestion = (activities: CollectionActivity[]): Promise<boolean | null> => {
+  const askActivityQuestion = (activities: CollectionActivity[]): Promise<string[] | null> => {
     return new Promise((resolve) => {
       promptResolve.current = resolve;
+      setSelectedActivityIds(activities.map((activity) => activity.id));
       setActivityPrompt(activities);
     });
   };
@@ -251,13 +237,61 @@ export function StudentsPage() {
   const closeActivityPrompt = () => {
     promptResolve.current?.(null);
     setActivityPrompt(null);
+    setSelectedActivityIds([]);
     promptResolve.current = null;
   };
 
-  const confirmActivityAssign = (assign: boolean) => {
-    promptResolve.current?.(assign);
+  const confirmActivityAssign = () => {
+    promptResolve.current?.(selectedActivityIds);
     setActivityPrompt(null);
+    setSelectedActivityIds([]);
     promptResolve.current = null;
+  };
+
+  const toggleActivitySelection = (activityId: string) => {
+    setSelectedActivityIds((prev) =>
+      prev.includes(activityId) ? prev.filter((id) => id !== activityId) : [...prev, activityId]
+    );
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    setFormError(null);
+    try {
+      const filters = {
+        classification: classificationFilter === 'all' ? undefined : classificationFilter,
+        isArchived:
+          isArchivedFilter === 'all' ? undefined : isArchivedFilter === 'active' ? false : true,
+        search: searchQuery.trim() || undefined,
+      };
+      const { data, error: exportError } = await studentsService.getStudentsForExport(filters, {
+        field: sortField,
+        direction: sortDirection,
+      });
+      if (exportError) throw exportError;
+      if (data.length === 0) {
+        setFormError('There are no students matching the current filters to export.');
+        return;
+      }
+      reportsService.exportToCSV(
+        data.map((student) => ({
+          'Student Number': student.student_number ?? '',
+          'Last Name': student.last_name,
+          'First Name': student.first_name,
+          'Middle Name': student.middle_name ?? '',
+          Classification: student.classification,
+          'Course / Year': student.course_year ?? '',
+          Notes: student.notes ?? '',
+          Status: student.is_archived ? 'Archived' : 'Active',
+          'Date Added': new Date(student.created_at).toLocaleDateString(),
+        })),
+        `students_${new Date().toISOString().slice(0, 10)}.csv`
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to export students');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleArchive = async () => {
@@ -303,8 +337,11 @@ export function StudentsPage() {
           <p className="text-gray-500 mt-0.5">Manage your class roster</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="outline" onClick={() => document.getElementById('csv-file')?.click()}>
-            <FileText className="h-4 w-4 mr-1" /> Export to Excel
+          <Button variant="outline" onClick={() => setBulkModalOpen(true)}>
+            <Upload className="h-4 w-4 mr-1" /> Bulk Add
+          </Button>
+          <Button variant="outline" onClick={handleExport} loading={exporting}>
+            <FileText className="h-4 w-4 mr-1" /> Export CSV
           </Button>
           <Button variant="primary" onClick={openCreateModal}>
             <Plus className="h-4 w-4 mr-2" /> Add Student
@@ -321,7 +358,9 @@ export function StudentsPage() {
             </div>
             <div>
               <p className="text-sm font-medium text-gray-500">Active Students</p>
-              <p className="text-2xl font-bold text-gray-900">{activeStudents.length}</p>
+              <p className="text-2xl font-bold text-gray-900">
+                {statsLoading && !stats ? '—' : activeStudentCount}
+              </p>
             </div>
           </div>
         </Card>
@@ -332,7 +371,9 @@ export function StudentsPage() {
             </div>
             <div>
               <p className="text-sm font-medium text-gray-500">Archived</p>
-              <p className="text-2xl font-bold text-gray-900">{archivedStudents}</p>
+              <p className="text-2xl font-bold text-gray-900">
+                {statsLoading && !stats ? '—' : archivedStudentCount}
+              </p>
             </div>
           </div>
         </Card>
@@ -354,19 +395,21 @@ export function StudentsPage() {
             </div>
             <div>
               <p className="text-sm font-medium text-gray-500">Total Students</p>
-              <p className="text-2xl font-bold text-gray-900">{students.length}</p>
+              <p className="text-2xl font-bold text-gray-900">
+                {statsLoading && !stats ? '—' : totalStudentCount}
+              </p>
             </div>
           </div>
         </Card>
       </div>
 
-      {formError && (
+      {(formError || error || statsError) && (
         <div
           className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"
           role="alert"
         >
           <AlertTriangle className="h-5 w-5 flex-shrink-0" />
-          <span>{formError}</span>
+          <span>{formError || error || statsError}</span>
         </div>
       )}
 
@@ -437,7 +480,7 @@ export function StudentsPage() {
       </Card>
 
       {/* Table / Cards */}
-      {loading && sortedStudents.length === 0 && (
+      {loading && students.length === 0 && (
         <div className="space-y-3">
           {[0, 1, 2].map((i) => (
             <div key={i} className="h-12 animate-pulse rounded bg-gray-100" />
@@ -445,7 +488,7 @@ export function StudentsPage() {
         </div>
       )}
 
-      {!loading && sortedStudents.length === 0 && activeStudents.length === 0 && (
+      {!loading && students.length === 0 && activeStudentCount === 0 && (
         <div className="text-center py-16">
           <Inbox className="h-12 w-12 text-gray-300 mx-auto" />
           <h3 className="mt-4 text-lg font-semibold text-gray-700">No students yet</h3>
@@ -456,7 +499,7 @@ export function StudentsPage() {
         </div>
       )}
 
-      {!loading && sortedStudents.length === 0 && activeStudents.length > 0 && (
+      {!loading && students.length === 0 && activeStudentCount > 0 && (
         <div className="text-center py-16">
           <Search className="h-12 w-12 text-gray-300 mx-auto" />
           <h3 className="mt-4 text-lg font-semibold text-gray-700">No students found</h3>
@@ -464,7 +507,7 @@ export function StudentsPage() {
         </div>
       )}
 
-      {!loading && sortedStudents.length > 0 && (
+      {!loading && students.length > 0 && (
         <Card>
           <Table>
             <TableHeader>
@@ -502,7 +545,7 @@ export function StudentsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sortedStudents.map((student) => (
+              {students.map((student) => (
                 <TableRow key={student.id}>
                   <TableCell>
                     <div className="font-medium text-gray-900">{student.last_name}, {student.first_name}</div>
@@ -535,7 +578,7 @@ export function StudentsPage() {
 
           {isMobile && (
             <div className="mt-4 space-y-2">
-              {sortedStudents.map((student) => (
+              {students.map((student) => (
                 <Card key={student.id} className="p-4 flex items-center justify-between gap-3">
                   <div>
                     <p className="font-semibold text-gray-900">{student.last_name}, {student.first_name}</p>
@@ -666,6 +709,7 @@ export function StudentsPage() {
       {/* Create Modal */}
       <Modal isOpen={creatingStudent} onClose={closeCreateModal} title="Add Student" size="sm">
         <StudentForm
+          key={createFormKey}
           initialValues={undefined}
           isEdit={false}
           existingStudents={students.filter((s) => !s.is_archived)}
@@ -694,23 +738,26 @@ export function StudentsPage() {
                   <input
                     type="checkbox"
                     className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                    checked={assignAllActivities}
-                    onChange={(e) => setAssignAllActivities(e.target.checked)}
+                    checked={selectedActivityIds.includes(activity.id)}
+                    onChange={() => toggleActivitySelection(activity.id)}
                   />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-gray-900 truncate">{activity.name}</p>
                     <p className="text-xs text-gray-500">{activity.description || 'No description'}</p>
                   </div>
-                  <span className="text-sm font-semibold text-gray-900 font-mono">₱{activity.default_amount_due}</span>
+                  <span className="text-sm font-semibold text-gray-900 font-mono">
+                    {formatCurrency(activity.default_amount_due)}
+                  </span>
                 </label>
               ))}
             </div>
             <div className="mt-5 flex flex-wrap gap-2">
-              <Button variant="primary" onClick={() => confirmActivityAssign(true)}>
-                <CheckCircle className="h-4 w-4 mr-1" /> Yes, assign all
+              <Button variant="primary" onClick={confirmActivityAssign}>
+                <CheckCircle className="h-4 w-4 mr-1" />
+                Assign {selectedActivityIds.length} selected
               </Button>
-              <Button variant="secondary" onClick={() => confirmActivityAssign(false)}>
-                <X className="h-4 w-4 mr-1" /> No, skip
+              <Button variant="secondary" onClick={closeActivityPrompt}>
+                <X className="h-4 w-4 mr-1" /> Skip
               </Button>
             </div>
           </div>
@@ -741,12 +788,13 @@ export function StudentsPage() {
 
       {/* Bulk Import Modal */}
       <BulkAddStudentsModal
-        open={false}
-        onClose={() => {}}
+        open={bulkModalOpen}
+        onClose={() => setBulkModalOpen(false)}
         activeActivities={activeActivities}
         existingStudents={students}
-        onImport={async (rows, activityIds) => {
-          const result = await recordBulkImport(rows, activityIds);
+        onImport={async (rows, activityIds, assignToActivities) => {
+          const result = await recordBulkImport(rows, activityIds, assignToActivities);
+          if (result.success > 0) await refresh();
           return result;
         }}
       />

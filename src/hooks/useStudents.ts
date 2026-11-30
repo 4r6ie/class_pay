@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   studentsService,
   type CreateStudentData,
   type StudentFilters,
+  type StudentStats,
   type UpdateStudentData,
 } from '@/services/students';
 import type { Student, StudentClassification, CollectionActivity, SortField, StudentClassificationFilter, StudentArchiveFilter } from '@/types';
@@ -18,10 +19,15 @@ interface UseStudentsResult {
   pageSize: number;
   totalRecords: number;
   totalPages: number;
+  searchQuery: string;
+  stats: StudentStats | null;
+  statsLoading: boolean;
+  statsError: string | null;
   classificationFilter: StudentClassificationFilter;
   isArchivedFilter: StudentArchiveFilter;
   sortField: SortField;
   sortDirection: 'asc' | 'desc';
+  setSearchQuery: Dispatch<SetStateAction<string>>;
   setClassificationFilter: Dispatch<SetStateAction<StudentClassificationFilter>>;
   setIsArchivedFilter: Dispatch<SetStateAction<StudentArchiveFilter>>;
   setSortField: Dispatch<SetStateAction<SortField>>;
@@ -30,12 +36,17 @@ interface UseStudentsResult {
   refresh: () => Promise<void>;
   setPage: (page: number) => void;
   fetchActiveActivities: () => Promise<void>;
+  fetchStats: () => Promise<void>;
   createStudent: (data: CreateStudentData) => Promise<{ data: Student | null; error: Error | null }>;
   updateStudent: (id: string, updates: UpdateStudentData) => Promise<{ data: Student | null; error: Error | null }>;
   archiveStudent: (id: string) => Promise<{ error: Error | null }>;
   restoreStudent: (id: string) => Promise<{ data: Student | null; error: Error | null }>;
   deleteStudent: (id: string) => Promise<{ error: Error | null }>;
-  recordBulkImport: (rows: BulkImportRow[], activityIds?: string[]) => Promise<{ success: number; failed: number; errors: string[] }>;
+  recordBulkImport: (
+    rows: BulkImportRow[],
+    activityIds?: string[],
+    assignToActivities?: boolean
+  ) => Promise<{ success: number; failed: number; errors: string[] }>;
 }
 
 export function useStudents(): UseStudentsResult {
@@ -48,17 +59,29 @@ export function useStudents(): UseStudentsResult {
   const [page, setPage] = useState(1);
   const [pageSize] = useState(25);
   const [totalRecords, setTotalRecords] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [stats, setStats] = useState<StudentStats | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [classificationFilter, setClassificationFilter] = useState<StudentClassificationFilter>('all');
   const [isArchivedFilter, setIsArchivedFilter] = useState<StudentArchiveFilter>('all');
   const [sortField, setSortField] = useState<SortField>('last_name');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
 
+  // Debounce keystrokes so every character does not trigger a network query.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   const normalizedFilters = useMemo<StudentFilters>(() => {
     return {
       classification: classificationFilter === 'all' ? undefined : classificationFilter,
       isArchived: isArchivedFilter === 'all' ? undefined : isArchivedFilter === 'active' ? false : true,
+      search: debouncedSearch.trim() || undefined,
     };
-  }, [classificationFilter, isArchivedFilter]);
+  }, [classificationFilter, isArchivedFilter, debouncedSearch]);
 
   const normalizedSort = useMemo<{ field: SortField; direction: 'asc' | 'desc' } | undefined>(() => {
     return { field: sortField, direction: sortDirection };
@@ -86,9 +109,38 @@ export function useStudents(): UseStudentsResult {
     [normalizedFilters, normalizedSort, pageSize]
   );
 
+  const fetchStats = useCallback(async () => {
+    setStatsLoading(true);
+    setStatsError(null);
+    try {
+      const { data, error: serviceError } = await studentsService.getStudentStats();
+      if (serviceError) throw serviceError;
+      setStats(data);
+    } catch (err) {
+      setStatsError(err instanceof Error ? err.message : 'Failed to load student statistics');
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
+
+  // A new filter or search always starts from the first page. Without this a
+  // user could be on page 5, narrow the roster, and see an empty page.
+  useEffect(() => {
+    setPage(1);
+  }, [normalizedFilters]);
+
+  // Refetch whenever the page, filters, sort, or debounced search changes.
+  useEffect(() => {
+    void fetchStudents(page);
+  }, [fetchStudents, page]);
+
+  useEffect(() => {
+    void fetchStats();
+  }, [fetchStats]);
+
   const refresh = useCallback(async () => {
-    await fetchStudents(page);
-  }, [page, fetchStudents]);
+    await Promise.all([fetchStudents(page), fetchStats()]);
+  }, [page, fetchStudents, fetchStats]);
 
   const setPageSafe = useCallback(
     (next: number) => {
@@ -202,7 +254,7 @@ export function useStudents(): UseStudentsResult {
   );
 
   const recordBulkImport = useCallback(
-    async (rows: BulkImportRow[], activityIds: string[] = []) => {
+    async (rows: BulkImportRow[], activityIds: string[] = [], assignToActivities = true) => {
       setError(null);
       const invalidRows: { row: BulkImportRow; errors: string[] }[] = [];
       const errors: string[] = [];
@@ -216,42 +268,32 @@ export function useStudents(): UseStudentsResult {
           continue;
         }
 
+        const payload = {
+          last_name: row.last_name.trim(),
+          first_name: row.first_name.trim(),
+          middle_name: row.middle_name.trim() || null,
+          student_number: row.student_number.trim() ? Number(row.student_number) : null,
+          classification: row.classification,
+          course_year: row.course_year.trim() || null,
+          notes: row.notes.trim() || null,
+        };
+
         try {
-          const { error: serviceError } = await studentsService.createStudent({
-            last_name: row.last_name,
-            first_name: row.first_name,
-            middle_name: row.middle_name,
-            student_number: row.student_number ? Number(row.student_number) : null,
-            classification: row.classification,
-            course_year: row.course_year,
-            notes: row.notes,
-          });
+          // One write path per row. Previously this called createStudent and
+          // then createStudentAndAssignActivities, which created every student
+          // twice (and usually failed on the unique student number).
+          const { error: serviceError } =
+            assignToActivities && activityIds.length > 0
+              ? await studentsService.createStudentAndAssignActivities(payload, activityIds)
+              : await studentsService.createStudent(payload);
+
           if (serviceError) {
             errors.push(serviceError.message);
             invalidRows.push({ row, errors: [serviceError.message] });
             continue;
           }
-          success += 1;
 
-          if (activityIds.length > 0) {
-            const { error: duesError } = await studentsService.createStudentAndAssignActivities(
-              {
-                last_name: row.last_name,
-                first_name: row.first_name,
-                middle_name: row.middle_name,
-                student_number: row.student_number ? Number(row.student_number) : null,
-                classification: row.classification,
-                course_year: row.course_year,
-                notes: row.notes,
-              },
-              activityIds
-            );
-            if (duesError) {
-              errors.push(duesError.message);
-              invalidRows.push({ row, errors: [duesError.message] });
-              continue;
-            }
-          }
+          success += 1;
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Unknown error';
           errors.push(message);
@@ -276,10 +318,15 @@ export function useStudents(): UseStudentsResult {
     pageSize,
     totalRecords,
     totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
+    searchQuery,
+    stats,
+    statsLoading,
+    statsError,
     classificationFilter,
     isArchivedFilter,
     sortField,
     sortDirection,
+    setSearchQuery,
     setClassificationFilter,
     setIsArchivedFilter,
     setSortField,
@@ -288,6 +335,7 @@ export function useStudents(): UseStudentsResult {
     refresh,
     setPage: setPageSafe,
     fetchActiveActivities,
+    fetchStats,
     createStudent,
     updateStudent,
     archiveStudent,

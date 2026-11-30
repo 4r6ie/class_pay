@@ -83,7 +83,6 @@ export function StudentForm({
 }: StudentFormProps) {
   const [form, setForm] = useState<StudentFormData>(emptyForm);
   const [errors, setErrors] = useState<Partial<Record<keyof StudentFormData, string>>>({});
-  const [saveAndAddAnother, setSaveAndAddAnother] = useState(false);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
 
   const activeStudents = useMemo(() => existingStudents.filter((s) => !s.is_archived), [existingStudents]);
@@ -121,7 +120,7 @@ export function StudentForm({
     setDuplicateError(duplicateMsg);
   };
 
-  const handleSubmit = async (event?: FormEvent) => {
+  const handleSubmit = async (saveAndAddAnother = false, event?: FormEvent) => {
     if (event) event.preventDefault();
     const { valid, data, errors: fieldErrors } = validate();
     if (!valid) {
@@ -143,7 +142,7 @@ export function StudentForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+    <form onSubmit={(event) => handleSubmit(false, event)} className="space-y-4" noValidate>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="sm:col-span-2">
           <Input
@@ -253,10 +252,7 @@ export function StudentForm({
             <Button
               type="button"
               variant="secondary"
-              onClick={() => {
-                setSaveAndAddAnother(true);
-                handleSubmit();
-              }}
+              onClick={() => handleSubmit(true)}
             >
               Save &amp; Add Another
             </Button>

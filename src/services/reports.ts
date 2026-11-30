@@ -78,63 +78,75 @@ export class ReportsService {
       activitiesQuery = activitiesQuery.eq('id', activityId);
     }
 
-    // Student dues: scoped to activity + student when provided.
-    let duesQuery = supabase
-      .from('student_dues')
-      .select('*, student:students(*), activity:collection_activities(*)');
-    if (activityId) duesQuery = duesQuery.eq('activity_id', activityId);
-    if (studentId) duesQuery = duesQuery.eq('student_id', studentId);
-
-    // Payments: full relations, filtered by date / activity / student / method.
-    let paymentsQuery = supabase
-      .from('payments')
-      .select(
-        '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
-      )
-      .eq('is_reversed', false);
-    if (dateFrom) paymentsQuery = paymentsQuery.gte('payment_date', dateFrom);
-    if (dateTo) paymentsQuery = paymentsQuery.lte('payment_date', dateTo);
-    if (activityId) paymentsQuery = paymentsQuery.eq('student_due.activity_id', activityId);
-    if (studentId) paymentsQuery = paymentsQuery.eq('student_due.student_id', studentId);
-    if (paymentMethod && paymentMethod !== 'all') {
-      paymentsQuery = paymentsQuery.eq('payment_method', paymentMethod);
-    }
-
-    const [studentsResult, activitiesResult, duesResult, paymentsResult] = await Promise.all([
+    // The roster and activity list define the scope. Dues and payments are
+    // fetched next and then restricted to exactly those students/activities,
+    // so a classification filter cannot leak unrelated dues into the totals.
+    const [studentsResult, activitiesResult] = await Promise.all([
       studentsQuery,
       activitiesQuery,
-      duesQuery,
-      paymentsQuery,
     ]);
 
-    const error =
-      studentsResult.error ||
-      activitiesResult.error ||
-      duesResult.error ||
-      paymentsResult.error ||
-      null;
-
-    if (error) {
-      return { data: null, error };
+    if (studentsResult.error || activitiesResult.error) {
+      return { data: null, error: studentsResult.error || activitiesResult.error };
     }
 
     const students = (studentsResult.data || []) as Student[];
     const activities = (activitiesResult.data || []) as CollectionActivity[];
-    const studentDues = (duesResult.data || []) as StudentDueWithRelations[];
-    let payments = (paymentsResult.data || []) as PaymentWithRelations[];
+    const studentIds = new Set(students.map((student) => student.id));
+    const activityIds = new Set(activities.map((activity) => activity.id));
 
-    // Apply the payment status filter using the parent due's computed status.
+    const [duesResult, paymentsResult] = await Promise.all([
+      supabase
+        .from('student_dues')
+        .select('*, student:students(*), activity:collection_activities(*)'),
+      supabase
+        .from('payments')
+        .select(
+          '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
+        )
+        .eq('is_reversed', false),
+    ]);
+
+    if (duesResult.error || paymentsResult.error) {
+      return { data: null, error: duesResult.error || paymentsResult.error };
+    }
+
+    const allDues = ((duesResult.data || []) as StudentDueWithRelations[]).filter(
+      (due) => studentIds.has(due.student_id) && activityIds.has(due.activity_id)
+    );
+    const dueById = new Map(allDues.map((due) => [due.id, due]));
+
+    // Status must be computed from every active payment for the due, not only
+    // the payments that fall inside the date/method window.
+    const allScopedPayments = ((paymentsResult.data || []) as PaymentWithRelations[]).filter(
+      (payment) => !payment.is_reversed && dueById.has(payment.student_due_id)
+    );
+
+    let studentDues = allDues;
+    let payments = allScopedPayments;
+
     if (paymentStatus !== 'all') {
-      payments = this.applyPaymentStatusFilter(
-        studentDues,
-        payments,
-        paymentStatus
-      );
+      const statuses = this.computePaymentStatuses(studentDues, allScopedPayments);
+      studentDues = studentDues.filter((due) => statuses.get(due.id) === paymentStatus);
+      const filteredDueIds = new Set(studentDues.map((due) => due.id));
+      payments = payments.filter((payment) => filteredDueIds.has(payment.student_due_id));
+    }
+
+    if (dateFrom) {
+      const fromTime = new Date(`${dateFrom}T00:00:00`).getTime();
+      payments = payments.filter((payment) => paymentTime(payment.payment_date) >= fromTime);
+    }
+    if (dateTo) {
+      const toTime = new Date(`${dateTo}T00:00:00`).getTime();
+      payments = payments.filter((payment) => paymentTime(payment.payment_date) <= toTime);
+    }
+    if (paymentMethod && paymentMethod !== 'all') {
+      payments = payments.filter((payment) => payment.payment_method === paymentMethod);
     }
 
     return {
       data: { students, activities, student_dues: studentDues, payments },
-      error,
+      error: null,
     };
   }
 
@@ -167,16 +179,6 @@ export class ReportsService {
       }
     }
     return statusMap;
-  }
-
-  /** Keeps only payments whose parent due matches the requested status. */
-  private applyPaymentStatusFilter(
-    dues: StudentDueWithRelations[],
-    payments: PaymentWithRelations[],
-    status: ReportFilters['paymentStatus']
-  ): PaymentWithRelations[] {
-    const statuses = this.computePaymentStatuses(dues, payments);
-    return payments.filter((payment) => statuses.get(payment.student_due_id) === status);
   }
 
   generateSummaryReport(reportData: ReportData): SummaryReport {
@@ -217,6 +219,11 @@ export class ReportsService {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
   }
+}
+
+/** Treats a DATE column as local midnight so range filters stay inclusive. */
+function paymentTime(value: string): number {
+  return new Date(value.length === 10 ? `${value}T00:00:00` : value).getTime();
 }
 
 function escapeCsvCell(value: unknown): string {

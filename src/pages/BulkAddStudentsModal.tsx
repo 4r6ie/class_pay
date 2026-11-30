@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { Select, Textarea } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import {
@@ -56,6 +56,12 @@ const COLUMN_LABELS: Record<string, string> = {
   notes: 'Notes',
 };
 
+const SAMPLE_TEXT = [
+  'Last Name, First Name, Middle Name, Student Number, Classification, Course / Year, Notes',
+  'Reyes, Juan, M., 2024101, Regular, BSIT 3-A, On leave',
+  'Santos, Maria, M., , Irregular, , Transferee',
+].join('\n');
+
 function emptyRow(): BulkImportRow {
   return {
     last_name: '',
@@ -68,7 +74,7 @@ function emptyRow(): BulkImportRow {
   };
 }
 
-function parseCsvLine(line: string): string[] {
+function parseDelimitedLine(line: string, delimiter: string): string[] {
   const values: string[] = [];
   let current = '';
   let inQuotes = false;
@@ -85,15 +91,13 @@ function parseCsvLine(line: string): string[] {
       } else {
         current += ch;
       }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      values.push(current);
+      current = '';
     } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ',') {
-        values.push(current);
-        current = '';
-      } else {
-        current += ch;
-      }
+      current += ch;
     }
   }
   values.push(current);
@@ -104,7 +108,7 @@ function normalizeHeader(value: string): string {
   return value.trim().toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
 }
 
-function matchColumnKey(header: string): typeof COLUMN_KEYS[number]['key'] | null {
+function matchColumnKey(header: string): (typeof COLUMN_KEYS)[number]['key'] | null {
   const normalized = normalizeHeader(header);
   for (const column of COLUMN_KEYS) {
     if (column.labels.some((label) => normalizeHeader(label) === normalized)) {
@@ -114,57 +118,78 @@ function matchColumnKey(header: string): typeof COLUMN_KEYS[number]['key'] | nul
   return null;
 }
 
+/**
+ * Mapping stores the *column index* (as a string) for each application field,
+ * or the literal `unused`. Storing header labels here was the original bug:
+ * `Number('Last Name')` is NaN, so every imported row was empty.
+ */
 function detectMapping(headers: string[]): Record<string, string> {
   const mapping: Record<string, string> = {};
   for (const key of COLUMN_KEYS.map((c) => c.key)) {
     mapping[key] = 'unused';
   }
-  for (const header of headers) {
+  headers.forEach((header, index) => {
     const matched = matchColumnKey(header);
-    if (matched) {
-      mapping[matched] = header.trim();
-    }
-  }
+    if (matched) mapping[matched] = String(index);
+  });
   return mapping;
 }
 
+interface RawParse {
+  headers: string[];
+  dataLines: string[][];
+  delimiter: string;
+}
+
+function parseRawText(text: string): RawParse {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== '');
+
+  if (lines.length === 0) {
+    return { headers: [], dataLines: [], delimiter: ',' };
+  }
+
+  const delimiter = lines[0].includes('\t') && !lines[0].includes(',') ? '\t' : ',';
+  const headers = parseDelimitedLine(lines[0], delimiter).map((header) => header.trim());
+  const dataLines = lines.slice(1).map((line) => parseDelimitedLine(line, delimiter));
+  return { headers, dataLines, delimiter };
+}
+
 function normalizeRow(values: string[], mapping: Record<string, string>): BulkImportRow {
-  const row: BulkImportRow = emptyRow();
-  const fieldKeys: Array<keyof BulkImportRow> = [
-    'last_name',
-    'first_name',
-    'middle_name',
-    'student_number',
-    'course_year',
-    'notes',
-  ];
-  for (const key of fieldKeys) {
+  const row = emptyRow();
+  for (const key of COLUMN_KEYS.map((c) => c.key)) {
     const source = mapping[key];
-    if (source === 'unused') continue;
-    const value = values[Number(source)] ?? '';
+    if (!source || source === 'unused') continue;
+
+    const index = Number(source);
+    if (!Number.isInteger(index) || index < 0) continue;
+    const value = (values[index] ?? '').trim();
+
     if (key === 'classification') {
       const match = STUDENT_CLASSIFICATIONS.find(
-        (c) => c.value.toLowerCase() === value.trim().toLowerCase()
+        (c) => c.value.toLowerCase() === value.toLowerCase() || c.label.toLowerCase() === value.toLowerCase()
       );
       row.classification = match?.value ?? 'irregular';
     } else {
-      row[key] = value;
+      (row as unknown as Record<string, string>)[key] = value;
     }
   }
   return row;
 }
 
-function isDuplicate(row: BulkImportRow, existingActive: Student[]): boolean {
+function isDuplicateOfExisting(row: BulkImportRow, existingActive: Student[]): boolean {
   const lowerLastName = row.last_name.trim().toLowerCase();
   const lowerFirstName = row.first_name.trim().toLowerCase();
+  const number = row.student_number.trim();
 
   for (const student of existingActive) {
     const matchesName =
-      student.last_name.toLowerCase() === lowerLastName && student.first_name.toLowerCase() === lowerFirstName;
+      student.last_name.toLowerCase() === lowerLastName &&
+      student.first_name.toLowerCase() === lowerFirstName;
     const matchesNumber =
-      row.student_number !== '' &&
-      student.student_number !== null &&
-      student.student_number.toString() === row.student_number.trim();
+      number !== '' && student.student_number !== null && student.student_number.toString() === number;
     if (matchesName || matchesNumber) return true;
   }
   return false;
@@ -177,40 +202,23 @@ function validateRow(row: BulkImportRow): string[] {
   return errors;
 }
 
-interface ParseResult {
+interface ParsedRows {
   rows: BulkImportRow[];
-  headers: string[];
-  mapping: Record<string, string>;
   invalidRows: { row: BulkImportRow; errors: string[] }[];
 }
 
-function parseBulkText(text: string): ParseResult {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length === 0) {
-    return { rows: [], headers: [], mapping: {}, invalidRows: [] };
-  }
-
-  const firstLine = lines[0];
-  const firstValues = parseCsvLine(firstLine);
-  const headers = firstValues.map((h) => h.trim());
-  const mapping = detectMapping(headers);
-
-  const dataLines = lines.slice(1);
+function buildRows(raw: RawParse, mapping: Record<string, string>): ParsedRows {
   const rows: BulkImportRow[] = [];
   const invalidRows: { row: BulkImportRow; errors: string[] }[] = [];
 
-  for (const line of dataLines) {
-    const values = parseCsvLine(line);
+  for (const values of raw.dataLines) {
     const row = normalizeRow(values, mapping);
     const errors = validateRow(row);
-    if (errors.length > 0) {
-      invalidRows.push({ row, errors });
-    } else {
-      rows.push(row);
-    }
+    if (errors.length > 0) invalidRows.push({ row, errors });
+    else rows.push(row);
   }
 
-  return { rows, headers, mapping, invalidRows };
+  return { rows, invalidRows };
 }
 
 export function BulkAddStudentsModal({
@@ -224,55 +232,107 @@ export function BulkAddStudentsModal({
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'manual' | 'csv'>('manual');
+  const [assignToActivities, setAssignToActivities] = useState(true);
 
   const activeStudents = useMemo(() => existingStudents.filter((s) => !s.is_archived), [existingStudents]);
   const activityIds = activeActivities.map((a) => a.id);
+  const raw = useMemo(() => parseRawText(pastedText), [pastedText]);
+  const parsed = useMemo(() => buildRows(raw, mapping), [raw, mapping]);
+
+  // Re-detect the mapping whenever the pasted/uploaded text changes.
+  useEffect(() => {
+    setMapping(detectMapping(raw.headers));
+    setImportResult(null);
+    setError(null);
+  }, [raw.headers]);
+
+  const normalizedRows = useMemo(() => {
+    const seenNames = new Set<string>();
+    const seenNumbers = new Set<string>();
+    const rows: BulkImportRow[] = [];
+    const duplicates: BulkImportRow[] = [];
+
+    for (const row of parsed.rows) {
+      const nameKey = `${row.last_name.trim().toLowerCase()}|${row.first_name.trim().toLowerCase()}`;
+      const numberKey = row.student_number.trim();
+      const duplicate =
+        isDuplicateOfExisting(row, activeStudents) ||
+        seenNames.has(nameKey) ||
+        (numberKey !== '' && seenNumbers.has(numberKey));
+
+      if (duplicate) {
+        duplicates.push(row);
+        continue;
+      }
+
+      seenNames.add(nameKey);
+      if (numberKey !== '') seenNumbers.add(numberKey);
+      rows.push(row);
+    }
+
+    return { rows, duplicates };
+  }, [parsed.rows, activeStudents]);
+
+  const resetState = () => {
+    setPastedText('');
+    setMapping({});
+    setImportResult(null);
+    setError(null);
+    setImporting(false);
+  };
+
+  const handleClose = () => {
+    resetState();
+    onClose();
+  };
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const text = String(reader.result ?? '');
-      setPastedText(text);
+      setPastedText(String(reader.result ?? ''));
       setActiveTab('csv');
       setImportResult(null);
+      setError(null);
     };
     reader.readAsText(file);
+    event.target.value = '';
   };
-
-  const parsed = useMemo(() => parseBulkText(pastedText), [pastedText]);
-  const parsedRows = parsed.rows;
-  const parsedInvalid = parsed.invalidRows;
-
-  const normalizedRows = useMemo(() => {
-    const dups = parsedRows.filter((r) => isDuplicate(r, activeStudents));
-    const valid = parsedRows.filter((r) => !isDuplicate(r, activeStudents));
-    return { rows: valid, duplicates: dups };
-  }, [parsedRows, activeStudents]);
 
   const handleImport = async () => {
     setImporting(true);
+    setError(null);
     setImportResult(null);
     try {
-      const result = await onImport(normalizedRows.rows, activityIds, true);
+      const shouldAssign = assignToActivities && activityIds.length > 0;
+      const result = await onImport(normalizedRows.rows, activityIds, shouldAssign);
       setImportResult(result);
-      setPastedText('');
-      setImporting(false);
-      onClose();
-    } catch {
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Import failed');
+    } finally {
       setImporting(false);
     }
   };
 
   if (!open) return null;
 
-  const columnOptions = COLUMN_KEYS.map((c) => ({ value: c.key, label: COLUMN_LABELS[c.key] ?? c.key }));
+  const columnOptions = [
+    { value: 'unused', label: 'Unused' },
+    ...raw.headers.map((header, index) => ({
+      value: String(index),
+      label: header || `Column ${index + 1}`,
+    })),
+  ];
+
+  const mappedEntries = Object.entries(mapping).filter(([, value]) => value !== 'unused');
+  const canImport = normalizedRows.rows.length > 0 && !importing && !importResult;
 
   return (
     <div>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={handleClose}>
         <div
           className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-2xl"
           onClick={(e) => e.stopPropagation()}
@@ -284,7 +344,7 @@ export function BulkAddStudentsModal({
                 Paste a list of students or upload a CSV. Each student is validated before import.
               </p>
             </div>
-            <Button variant="ghost" size="sm" onClick={onClose}>
+            <Button variant="ghost" size="sm" onClick={handleClose}>
               <XCircle className="h-4 w-4 mr-1.5" /> Close
             </Button>
           </div>
@@ -323,31 +383,14 @@ export function BulkAddStudentsModal({
                   className="font-mono text-sm"
                 />
                 <div className="flex flex-wrap items-center gap-3 mt-3">
-                  <label className="flex items-center gap-1.5 text-sm text-gray-600">
-                    <input
-                      type="file"
-                      accept=".csv,text/csv"
-                      onChange={handleFile}
-                      className="hidden"
-                    />
+                  <label className="flex items-center gap-1.5 text-sm text-gray-600 cursor-pointer">
+                    <input type="file" accept=".csv,text/csv" onChange={handleFile} className="hidden" />
                     <Upload className="h-4 w-4" /> Upload CSV
                   </label>
-                  <Button variant="outline" size="sm">
-                    <FileText className="h-4 w-4 mr-1" /> Load a template
+                  <Button variant="outline" size="sm" onClick={() => setPastedText(SAMPLE_TEXT)}>
+                    <FileText className="h-4 w-4 mr-1" /> Load sample template
                   </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      const text = [
-                        'Last Name, First Name, Middle Name, Student Number, Classification, Course / Year, Notes',
-                        'Reyes, Juan, M., 2024101, Regular, BSIT 3-A, On leave',
-                        'Santos, Maria, M., , Irregular, , Transferee',
-                      ].join('\n');
-                      setPastedText(text);
-                      setActiveTab('manual');
-                    }}
-                  >
+                  <Button variant="secondary" size="sm" onClick={() => setPastedText(SAMPLE_TEXT)}>
                     <RefreshCw className="h-4 w-4 mr-1" /> Sample data
                   </Button>
                 </div>
@@ -365,24 +408,13 @@ export function BulkAddStudentsModal({
                   <label htmlFor="csv-file" className="flex items-center gap-1.5 text-sm text-gray-600 cursor-pointer">
                     <Upload className="h-4 w-4" /> Choose a CSV file
                   </label>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      const text = [
-                        'Last Name, First Name, Middle Name, Student Number, Classification, Course / Year, Notes',
-                        'Reyes, Juan, M., 2024101, Regular, BSIT 3-A, On leave',
-                        'Santos, Maria, M., , Irregular, , Transferee',
-                      ].join('\n');
-                      setPastedText(text);
-                      setActiveTab('manual');
-                    }}
-                  >
+                  <Button variant="outline" size="sm" onClick={() => setPastedText(SAMPLE_TEXT)}>
                     <FileText className="h-4 w-4 mr-1" /> Insert sample template
                   </Button>
                 </div>
                 <p className="text-xs text-gray-400 mb-2">
-                  The first row is treated as the header. Columns are auto-detected by their names.
+                  The first row is treated as the header. Columns are auto-detected by their names and can be
+                  adjusted below.
                 </p>
                 <Textarea
                   value={pastedText}
@@ -402,7 +434,7 @@ export function BulkAddStudentsModal({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => setMapping(detectMapping(parsed.headers))}
+                      onClick={() => setMapping(detectMapping(raw.headers))}
                     >
                       <RefreshCw className="h-3 w-3 mr-1" /> Reset
                     </Button>
@@ -416,10 +448,7 @@ export function BulkAddStudentsModal({
                           onChange={(e) =>
                             setMapping((prev) => ({ ...prev, [col.key]: e.target.value }))
                           }
-                          options={[
-                            { value: 'unused', label: 'Untouched' },
-                            ...columnOptions.map((o) => ({ value: o.value, label: o.label })),
-                          ]}
+                          options={columnOptions}
                         />
                       </div>
                     ))}
@@ -430,21 +459,25 @@ export function BulkAddStudentsModal({
                   <div className="flex items-center justify-between mb-3">
                     <h3 className="text-sm font-semibold text-gray-900">Preview</h3>
                     <span className="text-xs text-gray-500">
-                      Showing {normalizedRows.rows.length} valid, {normalizedRows.duplicates.length} duplicates, {parsedInvalid.length} invalid
+                      Showing {normalizedRows.rows.length} valid, {normalizedRows.duplicates.length} duplicates,{' '}
+                      {parsed.invalidRows.length} invalid
                     </span>
                   </div>
 
                   {normalizedRows.duplicates.length > 0 && (
                     <div className="mb-3 flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-sm">
                       <AlertTriangle className="h-5 w-5 flex-shrink-0 mt-0.5" />
-                      <span>{normalizedRows.duplicates.length} student(s) already exist (ignored).</span>
+                      <span>
+                        {normalizedRows.duplicates.length} row(s) are duplicates of existing students or of another
+                        row in this file and will be skipped.
+                      </span>
                     </div>
                   )}
 
-                  {parsedInvalid.length > 0 && (
+                  {parsed.invalidRows.length > 0 && (
                     <div className="mb-3 flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
                       <XCircle className="h-5 w-5 flex-shrink-0 mt-0.5" />
-                      <span>{parsedInvalid.length} row(s) failed validation.</span>
+                      <span>{parsed.invalidRows.length} row(s) failed validation.</span>
                     </div>
                   )}
 
@@ -453,27 +486,25 @@ export function BulkAddStudentsModal({
                       <thead className="sticky top-0 bg-gray-50">
                         <tr className="text-left text-gray-500 uppercase text-xs">
                           <th className="px-3 py-2">Status</th>
-                          {Object.entries(mapping)
-                            .filter(([, v]) => v !== 'unused')
-                            .map(([k]) => <th key={k} className="px-3 py-2">{COLUMN_LABELS[k]}</th>)}
+                          {mappedEntries.map(([key]) => (
+                            <th key={key} className="px-3 py-2">{COLUMN_LABELS[key] ?? key}</th>
+                          ))}
                           <th className="px-3 py-2">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
                         {normalizedRows.rows.map((row, idx) => (
-                          <tr key={idx}>
+                          <tr key={`valid-${idx}`}>
                             <td className="px-3 py-2">
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
                                 <CheckCircle className="h-3 w-3 mr-1" /> Valid
                               </span>
                             </td>
-                            {Object.entries(mapping)
-                              .filter(([, v]) => v !== 'unused')
-                              .map(([k]) => (
-                                <td key={k} className="px-3 py-2 font-mono text-xs text-gray-600">
-                                  {row[k as keyof BulkImportRow] || '—'}
-                                </td>
-                              ))}
+                            {mappedEntries.map(([key]) => (
+                              <td key={key} className="px-3 py-2 font-mono text-xs text-gray-600">
+                                {(row as unknown as Record<string, string>)[key] || '—'}
+                              </td>
+                            ))}
                             <td className="px-3 py-2 text-xs text-gray-400">Import</td>
                           </tr>
                         ))}
@@ -484,38 +515,34 @@ export function BulkAddStudentsModal({
                                 <AlertTriangle className="h-3 w-3 mr-1" /> Duplicate
                               </span>
                             </td>
-                            {Object.entries(mapping)
-                              .filter(([, v]) => v !== 'unused')
-                              .map(([k]) => (
-                                <td key={k} className="px-3 py-2 font-mono text-xs text-gray-600">
-                                  {row[k as keyof BulkImportRow] || '—'}
-                                </td>
-                              ))}
+                            {mappedEntries.map(([key]) => (
+                              <td key={key} className="px-3 py-2 font-mono text-xs text-gray-600">
+                                {(row as unknown as Record<string, string>)[key] || '—'}
+                              </td>
+                            ))}
                             <td className="px-3 py-2 text-xs text-gray-400">Ignored</td>
                           </tr>
                         ))}
-                        {parsedInvalid.map(({ row, errors }, idx) => (
+                        {parsed.invalidRows.map(({ row, errors }, idx) => (
                           <tr key={`inv-${idx}`}>
                             <td className="px-3 py-2">
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
                                 <XCircle className="h-3 w-3 mr-1" /> Invalid
                               </span>
                             </td>
-                            {Object.entries(mapping)
-                              .filter(([, v]) => v !== 'unused')
-                              .map(([k]) => (
-                                <td key={k} className="px-3 py-2 font-mono text-xs text-gray-600">
-                                  {row[k as keyof BulkImportRow] || '—'}
-                                </td>
-                              ))}
+                            {mappedEntries.map(([key]) => (
+                              <td key={key} className="px-3 py-2 font-mono text-xs text-gray-600">
+                                {(row as unknown as Record<string, string>)[key] || '—'}
+                              </td>
+                            ))}
                             <td className="px-3 py-2 text-xs text-red-600">{errors.join('; ')}</td>
                           </tr>
                         ))}
                         {normalizedRows.rows.length === 0 &&
                           normalizedRows.duplicates.length === 0 &&
-                          parsedInvalid.length === 0 && (
+                          parsed.invalidRows.length === 0 && (
                             <tr>
-                              <td colSpan={Object.keys(mapping).filter((k) => mapping[k] !== 'unused').length + 2} className="px-3 py-8 text-center text-gray-500">
+                              <td colSpan={mappedEntries.length + 2} className="px-3 py-8 text-center text-gray-500">
                                 No data rows to import.
                               </td>
                             </tr>
@@ -525,65 +552,109 @@ export function BulkAddStudentsModal({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-                  <div className="text-sm text-gray-600">
-                    {normalizedRows.rows.length > 0 && (
-                      <span>
-                        Ready to import <span className="font-semibold text-gray-900">{normalizedRows.rows.length}</span> student(s).
-                      </span>
-                    )}
-                    {normalizedRows.duplicates.length > 0 && (
-                      <span><span className="font-semibold text-amber-600">{normalizedRows.duplicates.length}</span> duplicate(s) ignored.</span>
-                    )}
+                {error && (
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm" role="alert">
+                    <XCircle className="h-5 w-5 flex-shrink-0 mt-0.5" />
+                    <span>{error}</span>
                   </div>
-                  <div className="flex gap-2">
-                    <Button variant="ghost" onClick={onClose} disabled={importing}>
-                      Back
-                    </Button>
-                    {normalizedRows.rows.length > 0 && !importing && (
-                      <Button variant="primary" onClick={handleImport}>
-                        Confirm import
+                )}
+
+                {importResult ? (
+                  <div
+                    className={`rounded-lg border p-4 ${
+                      importResult.failed > 0
+                        ? 'border-amber-200 bg-amber-50'
+                        : 'border-green-200 bg-green-50'
+                    }`}
+                    role="status"
+                  >
+                    <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
+                      {importResult.failed > 0 ? (
+                        <AlertTriangle className="h-5 w-5 text-amber-600" />
+                      ) : (
+                        <CheckCircle className="h-5 w-5 text-green-600" />
+                      )}
+                      Import complete
+                    </div>
+                    <p className="mt-1 text-sm text-gray-700">
+                      Imported <span className="font-semibold">{importResult.success}</span> student(s)
+                      {importResult.failed > 0 && (
+                        <> and failed <span className="font-semibold">{importResult.failed}</span></>
+                      )}
+                      .
+                    </p>
+                    {importResult.errors.length > 0 && (
+                      <ul className="mt-2 space-y-1 text-sm text-red-700 max-h-32 overflow-y-auto">
+                        {importResult.errors.map((message, index) => (
+                          <li key={index}>{message}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="mt-3 flex justify-end">
+                      <Button variant="primary" onClick={handleClose}>
+                        Done
                       </Button>
-                    )}
-                    {importing && <span className="text-sm text-gray-500">Importing…</span>}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="space-y-4">
+                    <label className="flex items-start gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                        checked={assignToActivities && activityIds.length > 0}
+                        disabled={activityIds.length === 0}
+                        onChange={(e) => setAssignToActivities(e.target.checked)}
+                      />
+                      <span>
+                        Assign every imported student to the {activeActivities.length} active collection
+                        activity(s) using each activity&apos;s default amount.
+                        {activityIds.length === 0 && (
+                          <span className="block text-xs text-gray-400">
+                            There are no active activities to assign right now.
+                          </span>
+                        )}
+                      </span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+                      <div className="text-sm text-gray-600">
+                        {normalizedRows.rows.length > 0 && (
+                          <span>
+                            Ready to import{' '}
+                            <span className="font-semibold text-gray-900">{normalizedRows.rows.length}</span>{' '}
+                            student(s).
+                          </span>
+                        )}
+                        {normalizedRows.duplicates.length > 0 && (
+                          <span>
+                            {' '}
+                            <span className="font-semibold text-amber-600">
+                              {normalizedRows.duplicates.length}
+                            </span>{' '}
+                            duplicate(s) ignored.
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        <Button variant="ghost" onClick={handleClose} disabled={importing}>
+                          Back
+                        </Button>
+                        {canImport && (
+                          <Button variant="primary" onClick={handleImport}>
+                            Confirm import
+                          </Button>
+                        )}
+                        {importing && <span className="text-sm text-gray-500">Importing…</span>}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>
         </div>
       </div>
-
-      {importResult && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-semibold text-gray-900 mb-3">Import complete</h3>
-            {importResult.success > 0 && (
-              <div className="flex items-center gap-2 text-sm text-green-700 mb-2">
-                <CheckCircle className="h-5 w-5 flex-shrink-0" />
-                Imported <span className="font-semibold">{importResult.success}</span> student(s).
-              </div>
-            )}
-            {importResult.failed > 0 && (
-              <div className="flex items-center gap-2 text-sm text-red-700 mb-2">
-                <XCircle className="h-5 w-5 flex-shrink-0" />
-                Failed <span className="font-semibold">{importResult.failed}</span> student(s) due to:
-              </div>
-            )}
-            <ul className="text-sm text-gray-600 space-y-1 max-h-40 overflow-y-auto">
-              {importResult.errors.map((err, idx) => (
-                <li key={idx}>{err}</li>
-              ))}
-            </ul>
-            <Button variant="primary" onClick={() => setImportResult(null)} className="mt-4 w-full">
-              Close
-            </Button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

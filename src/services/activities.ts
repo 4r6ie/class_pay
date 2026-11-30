@@ -118,12 +118,10 @@ export class ActivitiesService {
     }
     const students = studentsRes.data as Student[];
 
+    // An empty active roster is not an error: the activity is still useful and
+    // dues can be generated later with syncRoster().
     if (students.length === 0) {
-      await this.deleteActivity(activity.id).catch(() => {});
-      return {
-        data: null,
-        error: new Error('Cannot create an activity with no applicable students.'),
-      };
+      return { data: activity, error: null };
     }
 
     // 3. Build one due row per applicable student.

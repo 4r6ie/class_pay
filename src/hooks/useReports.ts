@@ -19,10 +19,17 @@ export function useReports() {
     try {
       const { data, error: serviceError } = await reportsService.getReportData(filters);
       if (serviceError) throw serviceError;
-      setReportData(data);
-      setSummary(reportsService.generateSummaryReport(data));
+      if (data) {
+        setReportData(data);
+        setSummary(reportsService.generateSummaryReport(data));
+      } else {
+        setReportData(null);
+        setSummary(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch report data');
+      setReportData(null);
+      setSummary(null);
     } finally {
       setLoading(false);
     }

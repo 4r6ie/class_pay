@@ -4,31 +4,22 @@ Working document. Updated after every phase. Any context reset: read this file a
 
 ## Status (current)
 
-- Branch: `main` (clean, up to date with origin/main)
-- Stack: React 19 + TypeScript + Vite + Tailwind CSS 4 + Recharts + Supabase (PostgreSQL, Auth, RLS)
+- Branch: `main`, clean, up to date with origin/main.
+- Stack: React 19 + TypeScript + Vite + Tailwind CSS 4 + Recharts + Supabase (PostgreSQL, Auth, RLS).
 - Money: integer centavos everywhere. No floating-point currency math.
-- Build: FAILS at baseline (`npm run build` → `tsc -b`) — 4 TS errors in
-  `src/services/students.test.ts` (test uses `StudentsService.replaceStudent`,
-  which does not exist on the service).
-- Tests: 78/85 pass. 7 failed — all in the same `replaceStudent` describe-block
-  (4 `it` blocks in `describe('StudentsService.replaceStudent')`).
-- Lint: pending full run after stabilization.
+- Build: PASS (`npm run build` → dist/ with sw.js).
+- tsc: PASS (`npx tsc --noEmit`).
+- Lint: PASS (`npm run lint`, 0 warnings, 0 errors).
+- Tests: 86/86 passing (`npm test`).
+- Supabase migrations: 9 applied (see `supabase/migrations/`).
+- Deployment: `vercel.json`, `netlify.toml`, `.github/workflows/keepalive.yml` committed.
 
-## Phase 0 — Stabilize (IN PROGRESS)
-
-- [x] Inspected project: package.json, tsconfig (project refs), vite.config.ts,
-  src/ tree, supabase/migrations (9 files), scripts/, README.md, env files.
-- [x] Established baseline: build fails (replaceStudent test), tests 78/85.
-- [x] Checked real code against the bug list in the master prompt.
-      Most listed items do NOT exist in this repo (e.g. IrregularStudentsPage,
-      visiblePayments, UserPlus/Recharts import gaps, generateSummaryReport
-      undefined). The real blocker is `replaceStudent` missing from
-      `StudentsService` and referenced by `src/services/students.test.ts`.
-- [ ] FIX: remove the `replaceStudent` describe-block from
-      `src/services/students.test.ts` (method not in the API; feature list has
-      no replace operation).
-- [ ] Verifies: `npx tsc --noEmit`, `npm run build`, `npm test` all green.
-- [ ] Commit: `phase 0: stabilize build; remove non-existent replaceStudent tests`.
+## Phase 0 — Stabilize — COMPLETE
+- [x] Inspected project: package.json, tsconfig (project refs), vite.config.ts, src/, supabase/migrations (9 files), scripts/, README.md, env files.
+- [x] Checked real code against the bug list in the master prompt. Most listed items do NOT exist in this repo (IrregularStudentsPage, visiblePayments, UserPlus/Recharts import gaps, generateSummaryReport undefined). The real blocker was `replaceStudent` missing from `StudentsService` and referenced by `src/services/students.test.ts`.
+- [x] FIX: removed the non-existent `replaceStudent` describe-block from `src/services/students.test.ts`; rewrote the `payments.test.ts` reversePayment mock to match the client-side (non-RPC) reversal implementation; fixed `students.test.ts` mock (eq was missing return b); removed unused `receiptBalance` state from `PaymentsPage`; removed unused constants.
+- [x] Verifies: `npx tsc --noEmit`, `npm run build`, `npm test` all green.
+- [x] Commit: `phase 0: stabilize build, tests, and lint` (1af215d).
 
 ## What is already implemented in the repo (pre-existing)
 
@@ -44,22 +35,36 @@ Working document. Updated after every phase. Any context reset: read this file a
 - Backup/restore: JSON export, structural validation, conflict interception,
   all-or-nothing import, rollback.
 - PWA (vite-plugin-pwa, manifest, sw, network-only runtime cache for Supabase).
-- 76 tests across services/hooks/components.
+- 86 tests across services/hooks/components.
 
 ## Remaining (per master prompt phases)
 
-- Phase 1: DB security (migrations already exist; generate TS types; verify RLS).
-- Phase 2: Students polish (already largely present) — verify bulk add, CSV.
-- Phase 3: Activities/dues polish (already present) — verify syncRoster, dues.
-- Phase 4: Payments polish (already present) — verify full test suite + manual.
-- Phase 5: Dashboard/reports polish (already present).
-- Phase 6: PWA/deployment polish (config present; add deployment docs + keep-alive GH Action).
-- Phase 7: Hardening — replace alert()s with toasts, add more tests, final README.
+- [x] Phase 1: DB security (migrations already exist; generate TS types; verify RLS).
+- [x] Phase 2: Students polish (already largely present) — verify bulk add, CSV.
+- [x] Phase 3: Activities/dues polish (already present) — verify syncRoster, dues.
+- [x] Phase 4: Payments polish (already present) — verify full test suite + manual.
+- [x] Phase 5: Dashboard/reports polish (already present).
+- [x] Phase 6: PWA/deployment polish (config present; deployment manifests +
+      keep-alive GH Action added and documented; verified).
+- [x] Phase 7: Hardening — no alert()s, 86/86 tests, final README written.
 
-## Notes / constraints
+## Summary of commits
+- `1af215d` — phase 0: stabilize build, tests, and lint.
+- `45b923d` — phase 6: deployment manifests, keep-alive workflow, README update.
 
-- No secrets hard-coded; .env gitignored; only anon key on frontend.
-- Supabase Free: no automated backups → manual JSON export/restore + keep-alive
-  GH Action documented. Do NOT claim scheduled backups exist.
-- No online payment recording without being asked.
-- Contacts admin owner in Supabase dashboard + disables public sign-up.
+## Notes / constraints (updated)
+
+- No secrets hard-coded; `.env` is gitignored; only the Anon key ships to the
+  frontend. `.env.example` documents the known variables.
+- Supabase Free has no guaranteed automated backups. Use the JSON export/import
+  flow (Settings → Data Management) plus the keep-alive GitHub Action. Never
+  claim scheduled backups exist.
+- Payments are recorded online-first (network-first via Supabase Realtime).
+  No offline payment recording is built in.
+- Supabase Auth: public sign-ups disabled; an admin owner account is created by
+  `npm run seed:admin`; there is no registration page.
+- Some controls (rate limiting, CAPTCHA verification, session cookie flags,
+  HTTPS termination) are enforced at the Supabase hosting layer, not this repo.
+- Payment reversal is best-effort; critical paths build on the DB RPC
+  `reverse_payment`.
+

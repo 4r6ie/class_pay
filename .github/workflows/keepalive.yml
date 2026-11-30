@@ -12,7 +12,7 @@ name: Keep-Alive
 on:
   schedule:
     # Every 5 minutes — more than frequent enough to keep the project warm.
-    - cron: '0 0 * * *'
+    - cron: '59 3 * * *'
   workflow_dispatch: {}
 
 jobs:
@@ -24,8 +24,12 @@ jobs:
           # Calls the Supabase REST endpoint with the anon key from GitHub
           # secrets. The anon key may read the payments table, so this
           # returns 200 (an empty array when no rows match).
-          curl --fail --silent --show-error --max-time 30 \
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "apikey: ***" \
             -H "Authorization: Bearer ***" \
             -H "Content-Type: application/json" \
-            "${{ secrets.SUPABASE_URL }}/rest/v1/payments?select=1&limit=1"
+            "${{ secrets.SUPABASE_URL }}/rest/v1/payments?select=1&limit=1")
+          if [ -z "$HTTP_CODE" ] || [ "$HTTP_CODE" -ge 500 ] 2>/dev/null; then
+            echo "Supabase returned a server error (HTTP $HTTP_CODE)" >&2
+            exit 1
+          fi

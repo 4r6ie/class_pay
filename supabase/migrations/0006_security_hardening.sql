@@ -210,18 +210,31 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
-  UPDATE public.payments
-  SET is_reversed = true,
-      reversed_at = now(),
-      reversal_reason = p_reason
+  -- Lock the payment row before mutating it so that two concurrent reversals
+  -- on the same payment cannot both commit. Under SECURITY INVOKER this query
+  -- is authorized by the admin-only RLS policy on public.payments.
+  SELECT *
+  INTO v_payment
+  FROM public.payments
   WHERE id = p_payment_id
-    AND is_reversed = false
-  RETURNING * INTO v_payment;
+  FOR UPDATE;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Payment not found or already reversed'
       USING ERRCODE = 'P0002';
   END IF;
+
+  IF v_payment.is_reversed THEN
+    RAISE EXCEPTION 'Payment already reversed'
+      USING ERRCODE = 'P0002';
+  END IF;
+
+  UPDATE public.payments
+  SET is_reversed = true,
+      reversed_at = now(),
+      reversal_reason = p_reason
+  WHERE id = p_payment_id
+  RETURNING * INTO v_payment;
 
   INSERT INTO public.payment_reversals (payment_id, reason, reversed_by)
   VALUES (p_payment_id, p_reason, auth.uid())

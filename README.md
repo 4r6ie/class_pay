@@ -63,14 +63,29 @@ Fill `.env` from `.env.example` with values from your Supabase project. See [Env
 
 ### 2. Run the database migrations
 
-Apply the migrations in order in the Supabase SQL Editor:
+Apply the migrations in order. Migration status:
+
+| # | File | What it does |
+|---|---|---|
+| 1 | `20240101000000_initial_schema.sql` | Baseline tables, initial RLS policies, audit triggers, `on_auth_user_created` trigger that seeds `profiles` with role `mayor`. |
+| 2 | `20240101000001_seed_regular_students.sql` | Seed regular students (baseline). |
+| 3 | `20240101000002_tighten_rls_and_payment_reversal.sql` | RLS on financial tables, reversal columns. |
+| 4 | `0004_harden_controls.sql` | Admin RLS policies, `is_app_admin()` helper, reversal audit policies. |
+| 5 | `0005_security_and_views.sql` | Views, UNIQUE(student_id, activity_id), integer checks, `security_invoker` on views. |
+| 6 | `0006_security_hardening.sql` | Final RLS policies, `reverse_payment` RPC, payment-amount CHECK. |
+
+Apply in order (each later migration depends on earlier ones). Apply with
+Supabase CLI (`supabase db push`, after `supabase link`) or paste each file into
+the Supabase SQL editor. After migrating, run `node scripts/verify-database.mjs`
+then `node scripts/sql-verification.sql`.
 
 ```text
 supabase/migrations/20240101000000_initial_schema.sql
 supabase/migrations/20240101000001_seed_regular_students.sql
 supabase/migrations/20240101000002_tighten_rls_and_payment_reversal.sql
-supabase/migrations/0005_security_and_views.sql
 supabase/migrations/0004_harden_controls.sql
+supabase/migrations/0005_security_and_views.sql
+supabase/migrations/0006_security_hardening.sql
 ```
 
 ### 3. Configure authentication
@@ -261,6 +276,13 @@ npm run lint && npm test && npm run build && npm audit --audit-level=high
 
 A GitHub Actions cron workflow keeps the hosting project awake so the Free tier
 does not pause. See `.github/workflows/keepalive.yml`.
+
+**60-day workflow-disable caveat** — GitHub may disable a workflow run (and the
+workflow itself) after ~60 days of no activity. If the keep-alive workflow is
+disabled, the hosting project may pause and the connection path to Supabase
+goes idle. Keep the GitHub Actions workflow enabled, and watch the Actions tab
+for disabled runs. The workflow only pings the Supabase REST endpoint; it does
+not create database backups and does not replace Point-in-Time Recovery (PITR).
 
 ### HTTPS and security headers
 

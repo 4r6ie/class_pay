@@ -27,31 +27,89 @@
 \echo '  Phase 1: anon cannot select/insert/update any table (RLS)'
 \echo '============================================================'
 
--- List every policy on public tables, and show whether the anon role (OID 1)
--- is granted any action.
+-- ---------------------------------------------------------------------------
+-- 1. RLS hardening verification.
+--
+-- Replaces the old OID-based anon check. Reads pg_policies, pg_class.relrowsecurity
+-- and pg_class.reloptions so the checks stay correct regardless of the anon or
+-- public role OIDs.
+--
+-- FAILS LOUDLY if any policy on a public table has roles containing 'public' or
+-- 'anon', or has qual = true (universal allow). Exits with a PostgreSQL error.
+-- ---------------------------------------------------------------------------
+SELECT
+  schemaname,
+  tablename,
+  policy_name,
+  permission_type,
+  roles,
+  qual,
+  with_check
+FROM pg_policies
+WHERE schemaname = 'public'
+  AND (roles && ARRAY['public'::regrole, 'anon'::regrole]
+    OR qual IS NULL OR qual = 'true'::text)
+ORDER BY schemaname, tablename, policy_name;
+
+-- Loud failure: the rest of this script may not be trusted if any policy grants
+-- public or anon access, or has a universal (qual = true) clause.
+DO $$
+DECLARE
+  bad integer;
+BEGIN
+  SELECT COUNT(*)
+  INTO bad
+  FROM pg_policies
+  WHERE schemaname = 'public'
+    AND (roles && ARRAY['public'::regrole, 'anon'::regrole]
+      OR qual IS NULL OR qual = 'true'::text);
+
+  IF bad > 0 THEN
+    RAISE EXCEPTION 'RLS hardening failed: % policy grants public/anon or has qual = true',
+                    bad;
+  END IF;
+END
+$$;
+
+-- Confirm RLS is enabled on every table.
 SELECT
   c.relname AS table_name,
-  p.policy_name,
-  p.action AS action,
-  CASE WHEN p.roles @> ARRAY[1]::oid[] THEN 'GRANTS ANON' ELSE 'no anon' END AS anon_grant
-FROM pg_catalog.pg_policy p
-JOIN pg_catalog.pg_class c ON c.oid = p.relid
+  CASE WHEN c.relrowsecurity THEN 'RLS enabled' ELSE 'RLS DISABLED' END AS rls_enabled
+FROM pg_class c
 WHERE c.relkind = 'r'
   AND c.relnamespace = 'public'::regnamespace
-ORDER BY c.relname, p.policy_name;
+ORDER BY c.relname;
 
--- Verdict: zero policies grant the anon role.
 SELECT CASE
          WHEN NOT EXISTS (
            SELECT 1
-           FROM pg_catalog.pg_policy p
-           JOIN pg_catalog.pg_class c ON c.oid = p.relid
-           WHERE c.relkind = 'r'
-             AND c.relnamespace = 'public'::regnamespace
-             AND p.roles @> ARRAY[1]::oid[]
-         ) THEN 'PASS: no anon policies - anon can read nothing'
-         ELSE 'FAIL: policies granting anon exist'
-       END AS anon_rls_verdict;
+           FROM pg_class
+           WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+             AND NOT relrowsecurity
+         ) THEN 'PASS: RLS enabled on every table'
+         ELSE 'FAIL: some table has RLS disabled'
+       END AS rls_verdict;
+
+-- Confirm every view declares security_invoker = true.
+SELECT
+  c.relname AS view_name,
+  CASE WHEN c.reloptions ? 'security_invoker' THEN 'security_invoker = true'
+       ELSE 'security_invoker NOT set'
+  END AS security_invoker_status
+FROM pg_class c
+WHERE c.relkind = 'v'
+  AND c.relnamespace = 'public'::regnamespace
+ORDER BY c.relname;
+
+SELECT CASE
+         WHEN NOT EXISTS (
+           SELECT 1
+           FROM pg_class
+           WHERE relkind = 'v' AND relnamespace = 'public'::regnamespace
+             AND NOT (reloptions ? 'security_invoker')
+         ) THEN 'PASS: all views declare security_invoker = true'
+         ELSE 'FAIL: some view is missing security_invoker'
+       END AS views_verdict;
 
 -- ---------------------------------------------------------------------------
 -- Helper: verify a view definition excludes reversed payments

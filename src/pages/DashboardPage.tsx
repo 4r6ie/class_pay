@@ -69,7 +69,7 @@ export function DashboardPage() {
     { title: 'Total Active Students', value: stats?.total_active_students ?? 0, icon: Users, color: 'text-blue-600 bg-blue-100' },
     { title: 'Total Collection Activities', value: stats?.total_collection_activities ?? 0, icon: FileText, color: 'text-green-600 bg-green-100' },
     { title: 'Total Amount Due', value: formatCurrency(stats?.total_amount_due ?? 0), icon: DollarSign, color: 'text-blue-600 bg-blue-100' },
-    { title: 'Total Amount Collected', value: formatCurrency(stats?.total_amount_collected ?? 0), icon: DollarSign, color: 'text-green-600 bg-green-100' },
+    { title: 'Total Recorded', value: formatCurrency(stats?.total_amount_collected ?? 0), icon: DollarSign, color: 'text-green-600 bg-green-100' },
     { title: 'Total Remaining Balance', value: formatCurrency(stats?.total_remaining_balance ?? 0), icon: TrendingDown, color: 'text-red-600 bg-red-100' },
     { title: 'Paid Students', value: stats?.paid_students ?? 0, icon: CheckCircle, color: 'text-green-600 bg-green-100' },
     { title: 'Partially Paid Students', value: stats?.partially_paid_students ?? 0, icon: Clock, color: 'text-amber-600 bg-amber-100' },
@@ -92,7 +92,7 @@ export function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-          <p className="text-gray-500">Overview of class payment collections</p>
+          <p className="text-gray-500">Overview of recorded class payments</p>
         </div>
         <Button variant="primary" onClick={refresh} loading={loading}>
           Refresh
@@ -135,7 +135,7 @@ export function DashboardPage() {
                     <XAxis type="number" tickFormatter={(value) => formatCurrency(typeof value === 'number' ? value : 0)} />
                     <Tooltip formatter={(value) => [formatCurrency(typeof value === 'number' ? value : 0), 'Amount']} />
                     <Bar dataKey="total_due" name="Total Due" fill="#e5e7eb" radius={[0, 4, 4, 0]} />
-                    <Bar dataKey="total_collected" name="Collected" fill="#22c55e" radius={[0, 4, 4, 0]} />
+                    <Bar dataKey="total_collected" name="Recorded" fill="#22c55e" radius={[0, 4, 4, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -186,8 +186,8 @@ export function DashboardPage() {
                     <CartesianGrid strokeDasharray="3 3" />
                     <XAxis dataKey="month" />
                     <YAxis />
-                    <Tooltip formatter={(value) => [formatCurrency(typeof value === 'number' ? value : 0), 'Collected']} />
-                    <Area dataKey="collected" name="Collected" type="monotone" stroke="#22c55e" fill="#22c55e" fillOpacity={0.15} />
+                    <Tooltip formatter={(value) => [formatCurrency(typeof value === 'number' ? value : 0), 'Recorded']} />
+                    <Area dataKey="collected" name="Recorded" type="monotone" stroke="#22c55e" fill="#22c55e" fillOpacity={0.15} />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>

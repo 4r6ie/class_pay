@@ -76,6 +76,9 @@ export function RecordPaymentModal({
       aria-label="Record payment modal"
     >
       <form onSubmit={createForm.handleSubmit(handleSave)} className="space-y-4" noValidate>
+        <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 text-sm text-blue-900">
+          This records a payment made outside ClassPay. ClassPay does not collect, receive, process, hold, or transfer money.
+        </div>
         <Select
           label="Student &amp; Activity *"
           options={payableStudentDues.map((d) => ({

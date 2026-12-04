@@ -1,0 +1,46 @@
+x-classpay-app: &classpay-app
+  image: classpay:latest
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+    interval: 30s
+    timeout: 3s
+    retries: 3
+    start_period: 5s
+
+services:
+  classpay-app:
+    <<: *classpay-app
+    container_name: classpay-app
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Vite inlines these at build time. Rebuild after changing them.
+        # Do not pass SUPABASE_SERVICE_ROLE_KEY or any server-side secret.
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-}
+        VITE_APP_ENV: ${VITE_APP_ENV:-production}
+    ports:
+      - "${CLASSPAY_PORT:-8080}:8080"
+
+  # Second, independent instance of the same image for preview/staging.
+  # It does not build the image; start the main service first (or use
+  # `docker compose up -d --build`, which builds before creating containers).
+  classpay-app-preview:
+    <<: *classpay-app
+    container_name: classpay-app-preview
+    # Reuse the locally built image; never try to pull `classpay:latest`.
+    pull_policy: never
+    ports:
+      - "${CLASSPAY_PREVIEW_PORT:-8081}:8080"
+    depends_on:
+      classpay-app:
+        condition: service_healthy

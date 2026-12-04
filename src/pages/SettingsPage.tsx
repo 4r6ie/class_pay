@@ -394,10 +394,15 @@ export function SettingsPage() {
                 <p className="font-medium">Audit Trail</p>
               </div>
             </div>
+            <div className="rounded-lg bg-blue-50 border border-blue-200 p-4 text-sm text-blue-900">
+              <p className="font-semibold">Monitoring only — no money enters or leaves ClassPay.</p>
+              <p className="mt-1">
+                ClassPay is a class payment monitoring and record-keeping system developed to help administrators track, manage, and generate reports of students’ payment records. It does not collect, receive, process, hold, or transfer money. All actual payments are conducted outside the system, while ClassPay serves only as a tool for recording and monitoring payment information.
+              </p>
+            </div>
             <div className="pt-4 border-t">
               <p className="text-sm text-gray-500">
-                Built for class mayors to easily track payments and contributions.
-                Designed to work seamlessly on both mobile and desktop browsers.
+                Built for class mayors to monitor and record class payments made outside the system. ClassPay does not collect, receive, process, hold, or transfer money. Designed to work seamlessly on both mobile and desktop browsers.
               </p>
             </div>
           </CardContent>

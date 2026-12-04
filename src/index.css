@@ -141,6 +141,14 @@
     text-align: center;
   }
 
+  .print-receipt .disclaimer {
+    margin: 8px 0 0 0;
+    font-size: 10px;
+    line-height: 1.4;
+    color: #333;
+    text-align: center;
+  }
+
   .print-receipt .field-row {
     display: flex;
     justify-content: space-between;

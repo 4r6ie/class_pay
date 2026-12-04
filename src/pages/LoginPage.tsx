@@ -130,6 +130,9 @@ export function LoginPage() {
           </form>
 
 
+          <p className="mt-4 text-center text-xs text-gray-500">
+            Monitoring and record-keeping only. Payments are made outside ClassPay.
+          </p>
         </CardContent>
       </Card>
     </div>

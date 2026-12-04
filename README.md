@@ -1,6 +1,52 @@
 # ClassPay
 
-Class payment tracking for class mayors. Built with React, TypeScript, Vite, Tailwind CSS, and Supabase.
+Class payment monitoring and record-keeping for class mayors. ClassPay records payments made outside the system and does not collect, receive, process, hold, or transfer money. Built with React, TypeScript, Vite, Tailwind CSS, and Supabase.
+
+## System Purpose and Financial Boundaries
+
+ClassPay is a class payment monitoring and record-keeping system developed to help administrators track, manage, and generate reports of students' payment records. It does not collect, receive, process, hold, or transfer money. All actual payments are conducted outside the system, while ClassPay serves only as a tool for recording and monitoring payment information.
+
+**ClassPay is not an online payment platform, payment gateway, digital wallet, banking application, or money-transfer system.**
+
+### What ClassPay must never do
+
+1. Receive or collect actual money from students, parents, or any other users.
+2. Store or hold users' money or funds.
+3. Process online payments or financial transactions.
+4. Transfer money between accounts or users.
+5. Integrate payment gateways or payment processors for accepting payments.
+6. Require bank account, e-wallet, credit card, or debit card credentials.
+7. Present itself as a platform where users can pay directly.
+
+### Allowed system functions
+
+- Record payments made outside the system.
+- Track students' payment status.
+- Record payment amounts and payment dates.
+- Monitor partial payments and installment records.
+- Calculate remaining balances based on recorded information.
+- Generate payment summaries and reports.
+- Generate printable payment receipts or acknowledgments for recorded payments.
+- Maintain payment history for monitoring and reference.
+- Allow the administrator to update and manage payment records.
+
+### How payment recording works
+
+When a student makes an actual payment, the administrator may manually record that payment in ClassPay. The system only stores the payment information for monitoring purposes. Recording a payment does not mean ClassPay itself received, processed, or transferred the money. Payment methods such as Cash, GCash, Bank Transfer, or Other are recorded as the method used outside the system; ClassPay does not connect to, process, or reconcile those payment channels.
+
+### Development constraints
+
+When modifying or improving ClassPay:
+
+1. Preserve its identity as a monitoring and record-keeping system.
+2. Do not introduce actual payment processing functionality.
+3. Do not add payment gateway integrations.
+4. Preserve existing payment tracking, reporting, backup, and administrative features.
+5. Maintain appropriate database security and Row Level Security (RLS).
+6. Ensure that payment records accurately represent transactions completed outside the system.
+7. Update documentation and UI descriptions whenever necessary to clearly explain the system's purpose.
+
+Before implementing any new feature, evaluate whether it changes ClassPay into an actual money-handling or payment-processing platform. If it does, DO NOT IMPLEMENT IT. The fundamental purpose of ClassPay must remain unchanged: **MONITORING ONLY — NO MONEY ENTERS OR FLOWS THROUGH THE SYSTEM.**
 
 ## Status
 
@@ -18,10 +64,10 @@ Headline: the SPA is hardened at the client and schema level; any control that r
 ## Features
 
 - **Authentication** — Supabase email/password sign-in, password reset, and single-owner admin account.
-- **Dashboard** — Student counts, active activities, expected/collected/outstanding totals, payment-status breakdown, collection progress, recent transactions.
+- **Dashboard** — Student counts, active activities, expected/recorded/outstanding totals, payment-status breakdown, collection progress, recent payment records.
 - **Student management** — Add, edit, search, filter, view, archive regular or irregular students.
 - **Collection activities** — Create, edit, archive, and delete activities with default amounts and deadlines.
-- **Payments** — Record full or partial payments (Cash, GCash, Bank Transfer, Other); overpayments require confirmation.
+- **Payments** — Record full or partial payments made outside the system (Cash, GCash, Bank Transfer, Other); overpayments require confirmation. ClassPay only records these payments; it does not accept or process them.
 - **Corrections** — Edit and reverse payments. Reversed payments are preserved as audit records and excluded from balances and collection totals.
 |- **Reports** — Collection summary, student payments, activity progress, transaction history, unpaid students, partial payments; CSV export and print.
 |- **Data management** — JSON export and import with validation.
@@ -121,7 +167,7 @@ hosting layer). They are not configured here. Apply them in the Supabase project
 | `students` | `regular` / `irregular`; archived via `is_archived` |
 | `collection_activities` | Payment activities, default amount due, deadline, active/archive flags |
 | `student_dues` | Links a student to an activity; supports custom amounts and exemptions |
-| `payments` | Transactions in centavos, with method, reference, date, and reversal fields |
+| `payments` | Payment records in centavos, with the external payment method, reference, date, and reversal fields |
 | `payment_reversals` | Audit records for reversed payments |
 | `audit_logs` | Insert/update/delete audit trail |
 
@@ -263,6 +309,103 @@ npm run lint && npm test && npm run build && npm audit --audit-level=high
 | `VITE_SUPABASE_URL` | `.env` | Supabase project URL, shipped to the browser |
 | `VITE_SUPABASE_ANON_KEY` | `.env` | **Public** anon key — safe to ship to the browser |
 | `VITE_APP_ENV` | `.env` | `development` / `production` |
+
+### Docker
+
+ClassPay runs in isolated Nginx containers. The source stays in the project directory; Docker builds `classpay:latest` from it, and the runtime image contains only the production build and Nginx. The Vite dev server is not used in the containers, and the source directory is not mounted.
+
+Containers:
+
+- `classpay-app` — primary instance
+- `classpay-app-preview` — second, independent instance of the same image for preview/staging
+
+Image: `classpay:latest`
+Internal port: 8080 (Nginx)
+Default host ports: 8080 for `classpay-app` (override with `CLASSPAY_PORT`) and 8081 for `classpay-app-preview` (override with `CLASSPAY_PREVIEW_PORT`)
+Health endpoint: `/healthz`
+
+Build the image:
+
+```bash
+docker build -t classpay:latest .
+```
+
+For a production Supabase build, pass the public Vite vars as build args (Vite inlines them; rebuild after changing them):
+
+```bash
+docker build --build-arg VITE_SUPABASE_URL=https://your-project-ref.supabase.co --build-arg VITE_SUPABASE_ANON_KEY=your-anon-key --build-arg VITE_APP_ENV=production -t classpay:latest .
+```
+
+Start with Docker Compose (reads `VITE_*` from `.env` as build args). This builds and starts both the primary and preview containers:
+
+```bash
+docker compose up -d --build
+```
+
+Start only the primary container:
+
+```bash
+docker compose up -d --build classpay-app
+```
+
+Start the preview container later (the image must already exist, or run the build command above first):
+
+```bash
+docker compose up -d classpay-app-preview
+```
+
+If port 8080 is already in use, set a different host port. The preview port is configurable the same way:
+
+```bash
+CLASSPAY_PORT=18080 CLASSPAY_PREVIEW_PORT=18081 docker compose up -d --build
+```
+
+View running containers:
+
+```bash
+docker ps
+```
+
+View logs (append the second container name to follow both):
+
+```bash
+docker compose logs -f classpay-app
+docker compose logs -f classpay-app-preview
+```
+
+Restart:
+
+```bash
+docker compose restart classpay-app
+docker compose restart classpay-app-preview
+```
+
+Stop and remove both containers and the network:
+
+```bash
+docker compose down
+```
+
+To stop only the preview container without removing it:
+
+```bash
+docker compose stop classpay-app-preview
+```
+
+To remove only one container: `docker compose rm -f classpay-app-preview`.
+
+Access the primary app at `http://localhost:${CLASSPAY_PORT:-8080}` and the preview at `http://localhost:${CLASSPAY_PREVIEW_PORT:-8081}` (or the configured host ports). Each container runs as the unprivileged `nginx` user (UID 101) with a read-only root filesystem and `/tmp` mounted as tmpfs; it drops all Linux capabilities and disables privilege escalation. It does not run as root, does not mount the source, and does not run the Vite dev server.
+
+Required Vite build args:
+
+- `VITE_SUPABASE_URL` — Supabase project URL
+- `VITE_SUPABASE_ANON_KEY` — public anon key (safe to ship to the browser)
+- `VITE_APP_ENV` — set `production` for the production image
+
+Optional app vars listed in `.env.example` (bot protection/login thresholds) can be added as build args if a deployed image needs custom values. The host ports `CLASSPAY_PORT` and `CLASSPAY_PREVIEW_PORT` are read by Compose; they are not Vite variables.
+
+Never pass `SUPABASE_SERVICE_ROLE_KEY` or any server-side secret to the Docker build. The image does not include `.env`, service-role keys, Git history, development dependencies, or the source tree. The Supabase integration is unchanged; Supabase remains the existing backend service. Do not connect to the production Supabase project or run migrations as part of Docker verification.
+
 
 ### Keep-alive (optional, free)
 

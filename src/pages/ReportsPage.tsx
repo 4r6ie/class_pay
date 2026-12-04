@@ -64,7 +64,7 @@ export function ReportsPage() {
 
     return [
       { metric: 'Total Expected', value: formatCurrency(summary.totalExpected) },
-      { metric: 'Total Collected', value: formatCurrency(summary.totalCollected) },
+      { metric: 'Total Recorded', value: formatCurrency(summary.totalCollected) },
       { metric: 'Outstanding', value: formatCurrency(summary.totalOutstanding) },
       { metric: 'Fully Paid', value: summary.fullyPaid },
       { metric: 'Partially Paid', value: summary.partiallyPaid },
@@ -331,7 +331,7 @@ export function ReportsPage() {
                   <TableHead>Activity</TableHead>
                   <TableHead>Students</TableHead>
                   <TableHead className="text-right">Total Due</TableHead>
-                  <TableHead className="text-right">Collected</TableHead>
+                  <TableHead className="text-right">Recorded</TableHead>
                   <TableHead>Progress</TableHead>
                   <TableHead>Paid</TableHead>
                   <TableHead>Partial</TableHead>

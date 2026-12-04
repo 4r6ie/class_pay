@@ -1,0 +1,31 @@
+# Dependencies and build output
+node_modules
+dist
+dev-dist
+coverage
+*.tsbuildinfo
+
+# Git / CI
+.git
+.github
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+!.env.seed.example
+*.local
+
+# Logs, temporary files, and OS noise
+*.log
+tmp
+tsc_out.txt
+region.txt
+.DS_Store
+Thumbs.db
+
+# Local project scratch
+Project
+
+# Supabase CLI link metadata (migrations are not needed in the app image)
+supabase/.temp

@@ -297,12 +297,16 @@ export function PaymentsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Payments</h1>
-          <p className="text-gray-500">Record and manage student payments</p>
+          <p className="text-gray-500">Record and manage payments made outside the system</p>
         </div>
         <Button onClick={() => { setFormError(null); setCreatingPayment(true); }}>
           <Plus className="h-4 w-4 mr-2" />
           Record Payment
         </Button>
+      </div>
+
+      <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 text-sm text-blue-900">
+        ClassPay records payments made outside the system. It does not collect, receive, process, hold, or transfer money.
       </div>
 
       {displayedError && (
@@ -415,8 +419,10 @@ export function PaymentsPage() {
                                   setCreatingPayment(true);
                                 }}
                                 className="h-8 px-3 text-xs"
+                                aria-label={`Record payment for ${getFullName(due.student)} - ${due.activity?.name}`}
+                                title="Record a payment made outside the system"
                               >
-                                Pay
+                                Record
                               </Button>
                             )}
                             <Button

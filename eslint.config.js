@@ -7,7 +7,7 @@ import tsparser from '@typescript-eslint/parser'
 import tsplugin from '@typescript-eslint/eslint-plugin'
 
 export default [
-  { ignores: ['dist', 'node_modules', '.env*'] },
+  { ignores: ['dist', 'dev-dist', 'node_modules', '.env*'] },
   {
     files: ['**/*.{js,jsx,ts,tsx}'],
     languageOptions: {

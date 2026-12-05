@@ -9,6 +9,13 @@ coverage
 .git
 .github
 
+# Tests and test setup are not part of the production image
+src/**/*.test.ts
+src/**/*.test.tsx
+src/**/*.spec.ts
+src/**/*.spec.tsx
+src/test
+
 # Local secrets and environment files
 .env
 .env.*

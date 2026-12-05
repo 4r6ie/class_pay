@@ -1,18 +1,74 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: 'Inter', system-ui, sans-serif;
-  
-  --color-primary-50: #f0fdf4;
-  --color-primary-100: #dcfce7;
-  --color-primary-200: #bbf7d0;
-  --color-primary-300: #86efac;
-  --color-primary-400: #4ade80;
-  --color-primary-500: #22c55e;
-  --color-primary-600: #16a34a;
-  --color-primary-700: #15803d;
-  --color-primary-800: #166534;
-  --color-primary-900: #14532d;
+  --font-sans: 'Instrument Sans', 'Inter', system-ui, sans-serif;
+  --font-display: 'Mulish', 'Inter', system-ui, sans-serif;
+  --font-headline: 'Mulish', 'Inter', system-ui, sans-serif;
+  --font-title: 'Mulish', 'Inter', system-ui, sans-serif;
+  --font-body: 'Instrument Sans', 'Inter', system-ui, sans-serif;
+  --font-label: 'Instrument Sans', 'Inter', system-ui, sans-serif;
+  --font-mono: 'Source Code Pro', ui-monospace, SFMono-Regular, monospace;
+
+  /* Brand palette — royal blue from the dashboard design. */
+  --color-primary-50: #eff4ff;
+  --color-primary-100: #dbe6ff;
+  --color-primary-200: #bfd3ff;
+  --color-primary-300: #93b4ff;
+  --color-primary-400: #6090ff;
+  --color-primary-500: #3b6ef5;
+  --color-primary-600: #1d5ce5;
+  --color-primary-700: #1a4ac4;
+  --color-primary-800: #1a3f9e;
+  --color-primary-900: #1a2b98;
+
+  --color-primary-brand: #1d5ce5;
+  --color-header-start: #1a2b98;
+  --color-header-end: #2a54e8;
+
+  /* Light surfaces */
+  --color-light-background: #f5f7fb;
+  --color-light-on-background: #191b23;
+  --color-light-surface: #faf8ff;
+  --color-light-surface-container-lowest: #ffffff;
+  --color-light-surface-container-low: #f3f3fe;
+  --color-light-surface-container: #ededf9;
+  --color-light-surface-container-high: #e7e7f3;
+  --color-light-surface-container-highest: #e1e1ed;
+  --color-light-on-surface: #191b23;
+  --color-light-surface-variant: #dfe1f4;
+  --color-light-on-surface-variant: #434655;
+  --color-light-outline: #737686;
+  --color-light-outline-variant: #e2e6f0;
+
+  /* Light roles */
+  --color-light-primary: #0044bc;
+  --color-light-on-primary: #ffffff;
+  --color-light-primary-container: #e8f0fe;
+  --color-light-on-primary-container: #002979;
+  --color-light-secondary: #5845cc;
+  --color-light-on-secondary: #ffffff;
+  --color-light-secondary-container: #9f94fa;
+  --color-light-on-secondary-container: #180065;
+  --color-light-error: #ba1a1a;
+  --color-light-on-error: #ffffff;
+  --color-light-error-container: #fee2e2;
+  --color-light-on-error-container: #93000a;
+
+  /* Semantic status roles */
+  --color-success: #15803d;
+  --color-on-success: #ffffff;
+  --color-success-container: #e6f9ee;
+  --color-on-success-container: #14532d;
+  --color-warning: #b45309;
+  --color-on-warning: #ffffff;
+  --color-warning-container: #fff3e0;
+  --color-on-warning-container: #78350f;
+  --color-info: #0369a1;
+  --color-on-info: #ffffff;
+  --color-info-container: #e0f2fe;
+  --color-on-info-container: #0c4a6e;
+  --color-violet-container: #ede9fe;
+  --color-on-violet-container: #4c1d95;
 
   --color-status-paid: #16a34a;
   --color-status-partial: #f59e0b;
@@ -30,12 +86,12 @@
   }
 
   * {
-    @apply border-gray-200;
+    @apply border-light-outline-variant;
   }
 
   body {
-    @apply bg-gray-50 text-gray-900 antialiased;
-    font-family: var(--font-sans);
+    @apply bg-light-background text-light-on-background antialiased;
+    font-family: var(--font-body);
   }
 
   html {
@@ -52,6 +108,10 @@
 @layer utilities {
   .text-balance {
     text-wrap: balance;
+  }
+
+  .text-pretty {
+    text-wrap: pretty;
   }
 }
 

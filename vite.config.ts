@@ -14,8 +14,8 @@ export default defineConfig({
         name: 'ClassPay - Class Payment Tracker',
         short_name: 'ClassPay',
         description: 'Class payment monitoring and record-keeping system. Does not collect, process, or transfer payments.',
-        theme_color: '#16a34a',
-        background_color: '#f9fafb',
+        theme_color: '#1d5ce5',
+        background_color: '#f5f7fb',
         display: 'standalone',
         orientation: 'portrait-primary',
         icons: [

@@ -1,61 +1,56 @@
-// Security headers for the backend that serves this SPA (Supabase Edge
-// Functions / reverse proxy). This file is a shared, typed record so the same
-// values can be applied both in a server-side `headers` export and in
-// documentation for the deployment team.
+// Security headers for the backend that serves this SPA (reverse proxy / host).
+// This record is shared so documentation and server-side configuration can stay
+// in sync. The authoritative copy for the Docker image is docker/nginx.conf.
 //
-// The browser SPA itself cannot set these headers for its own responses (the
-// page that loads the JS is the one that decides), so the authoritative copy
-// lives in the hosting layer. Keep it in sync with this record.
+// The browser cannot set these headers for its own responses; the server that
+// serves the HTML must send them. See README.md "Security" for the checklist.
 //
-// See README.md "Security hardening" for the full checklist.
+// Notes:
+// - style-src keeps 'unsafe-inline' for React style attributes. script-src does
+//   not use unsafe-eval and does not allow third-party script CDNs.
+// - HSTS is only honored over HTTPS. Terminate TLS at the proxy/host. Preload is
+//   intentionally omitted until every subdomain is verified and the policy is
+//   deliberate.
+// - Permissions-Policy disables APIs the app does not use.
 
 export interface SecurityHeaders {
   /** Restricts how the document can be embedded. */
   'X-Frame-Options'?: string;
   /** Prevents the browser from sniffing the response MIME type. */
   'X-Content-Type-Options'?: string;
-  /** Enables the cross-site request forgery (CSRF) token check for fetch(). */
-  'X-CSRF-Token'?: string;
   /** Lets the client know the response was served over HTTPS. */
   'Strict-Transport-Security'?: string;
   /** Restricts how the page is loaded (inheritance chain). */
   'Content-Security-Policy'?: string;
   /** Referrer policy: omit the URL whenever possible. */
   'Referrer-Policy'?: string;
-  /** Tells browsers not to render the page in a frame. */
-  'X-XSS-Protection'?: string;
-  /** Permissions policy (formerly Feature Policy) to disable risky APIs. */
+  /** Limits which browser features the page may use. */
   'Permissions-Policy'?: string;
-  /** Abort any request that tries to load this page from an unsafe origin. */
-  'Cross-Origin-Opener-Policy'?: string;
-  /** Breaks cross-origin data leaks to the current window. */
-  'Cross-Origin-Embedder-Policy'?: string;
-  /** Stops other origins from reading the response. */
-  'Cross-Origin-Resource-Policy'?: string;
 }
 
 export const SECURITY_HEADERS: SecurityHeaders = {
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
-  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
-  'Content-Security-Policy':
-    "default-src 'self'; " +
-    "script-src 'self' 'unsafe-eval' https://cdn.tailwindcss.com; " +
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-    "font-src 'self' https://fonts.gstatic.com https://fonts.googleapis.com; " +
-    "img-src 'self' data: https:; " +
-    "connect-src 'self' https://*.supabase.co; " +
-    "frame-ancestors 'none'; " +
-    "base-uri 'self'; " +
-    "form-action 'self'; " +
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data:",
+    "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+    "manifest-src 'self'",
+    "worker-src 'self'",
     "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "frame-src 'none'",
+    "media-src 'self' data:",
+  ].join('; '),
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'X-XSS-Protection': '1; mode=block',
   'Permissions-Policy':
-    'geolocation=(), microphone=(), camera=(), payment=(), usb=(), midi=(), sync-xhr=(), accelerometer=(), gyroscope=(), magnetometer=()',
-  'Cross-Origin-Opener-Policy': 'same-origin',
-  'Cross-Origin-Embedder-Policy': 'require-corp',
-  'Cross-Origin-Resource-Policy': 'same-origin',
+    'accelerometer=(), autoplay=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
 };
 
 /** Returns a copy of the header record (never expose internal flags). */

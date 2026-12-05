@@ -52,14 +52,15 @@ Before implementing any new feature, evaluate whether it changes ClassPay into a
 
 | Area | State |
 |---|---|
-|| Build | Passing (`npm run build`) |
-|| Tests | 85 passing (`npm test`) |
-|| Lint | Clean (`npm run lint`) |
-|| Supabase RLS | Enabled — 9 migrations applied |
-|| Secrets | None in the repository |
-|| Deployment | Vercel/Netlify free tier + keep-alive GitHub Action |
+| Build | Passing locally (`npm run build`, Dec 5 2026) |
+| Tests | 97 passing across 11 files (`npm test`, Dec 5 2026) |
+| Lint | Clean locally (`npm run lint`, Dec 5 2026) |
+| Supabase RLS | RLS present in the schema; remote ledger and policy state unverified (10 files: 7 historical, 3 proposal-only; DB-001–DB-006 remain open) |
+| Secrets | No secret values in tracked application source as of this review; a local `.env` exists but is untracked, and tracked `supabase/.temp/*` metadata still needs a separate hygiene cleanup |
+| CI | `.github/workflows/ci.yml` added for lint/test/build plus an informational dependency audit; it has not yet run on GitHub and holds no production credentials |
+| Deployment | Vercel/Netlify configuration present; keep-alive workflow exists but is currently non-functional (SEC-001) |
 
-Headline: the SPA is hardened at the client and schema level; any control that requires server execution (rate limiting, CAPTCHA verification, session cookie flags, HTTPS termination) is enforced outside this repository and is listed as a prerequisite in the sections that follow.
+Headline: the local app checks pass, but the migration files carry known blockers (DB-001–DB-006) and **no remote schema change has been applied in this phase**. Any control that requires server execution (rate limiting, CAPTCHA verification, session cookie flags, HTTPS termination) is enforced outside this repository and is listed as a prerequisite in the sections that follow. `.github/workflows/keepalive.yml` is not a working keep-alive as committed; see the Deployment section.
 
 ## Features
 
@@ -69,8 +70,8 @@ Headline: the SPA is hardened at the client and schema level; any control that r
 - **Collection activities** — Create, edit, archive, and delete activities with default amounts and deadlines.
 - **Payments** — Record full or partial payments made outside the system (Cash, GCash, Bank Transfer, Other); overpayments require confirmation. ClassPay only records these payments; it does not accept or process them.
 - **Corrections** — Edit and reverse payments. Reversed payments are preserved as audit records and excluded from balances and collection totals.
-|- **Reports** — Collection summary, student payments, activity progress, transaction history, unpaid students, partial payments; CSV export and print.
-|- **Data management** — JSON export and import with validation.
+- **Reports** — Collection summary, student payments, activity progress, transaction history, unpaid students, partial payments; CSV export and print.
+- **Data management** — JSON export and import with validation.
 - **PWA support** — Web app manifest and service worker (vite-plugin-pwa) — installed and register on the client.
 
 ## Technology Stack
@@ -107,24 +108,45 @@ Open http://localhost:5173.
 
 Fill `.env` from `.env.example` with values from your Supabase project. See [Environment Variables](#environment-variables).
 
-### 2. Run the database migrations
+### 2. Run the database migrations (reconcile the ledger first)
 
-Apply the migrations in order. Migration status:
+The repository contains **10 migration files**. The remote migration ledger was **not available or verified** in the preflight: the Supabase CLI remote listing timed out, so applied state is unknown. Reconcile the ledger before applying anything. Do not assume a historical file is applied, and do not apply a proposal-only file.
+
+**Historical files (7)** — intended repair/security history; applied status must be confirmed from the remote ledger:
 
 | # | File | What it does |
 |---|---|---|
-| 1 | `20240101000000_initial_schema.sql` | Baseline tables, initial RLS policies, audit triggers, `on_auth_user_created` trigger that seeds `profiles` with role `mayor`. |
+| 1 | `20240101000000_initial_schema.sql` | Baseline tables, initial RLS policies, audit triggers, and the `on_auth_user_created` trigger that seeds `profiles` with role `mayor`. |
 | 2 | `20240101000001_seed_regular_students.sql` | Seed regular students (baseline). |
-| 3 | `20240101000002_tighten_rls_and_payment_reversal.sql` | RLS on financial tables, reversal columns. |
-| 4 | `0004_harden_controls.sql` | Admin RLS policies, `is_app_admin()` helper, reversal audit policies. |
-| 5 | `0005_security_and_views.sql` | Views, UNIQUE(student_id, activity_id), integer checks, `security_invoker` on views. |
-| 6 | `0006_security_hardening.sql` | Final RLS policies, `reverse_payment` RPC, payment-amount CHECK. |
+| 3 | `20240101000002_tighten_rls_and_payment_reversal.sql` | RLS on financial tables and reversal columns. |
+| 4 | `0004_harden_controls.sql` | Admin RLS policies, `is_app_admin()` helper, and reversal audit policies. |
+| 5 | `0005_security_and_views.sql` | Views, `UNIQUE(student_id, activity_id)`, integer checks, and `security_invoker` on views. |
+| 6 | `0006_security_hardening.sql` | Final RLS policies, `reverse_payment` RPC, and payment-amount CHECK. |
+| 7 | `0007_security_hardening.sql` | Follow-up RLS hardening: profile role-change guard, admin-only reads, column-level grants/revokes, and view `security_invoker`; no schema changes or data loss per its header. |
 
-Apply in order (each later migration depends on earlier ones). Apply with
-Supabase CLI (`supabase db push`, after `supabase link`) or paste each file into
-the Supabase SQL editor. After migrating, run `node scripts/verify-database.mjs`
-to run the automated harness, then paste `scripts/sql-verification.sql` into the
-Supabase SQL editor to check the policy view and the view/amount definitions.
+**Proposal-only files (3) — do not apply to any existing database:**
+
+| # | File | What it does |
+|---|---|---|
+| P1 | `20240101000006_restrict_authenticated_access.sql` | Replaces permissive authenticated read/insert policies with admin-only policies using `is_app_admin()`. Header says PROPOSAL ONLY — NOT APPLIED TO ANY DATABASE. |
+| P2 | `20240101000007_single_owner_admin.sql` | Adds a partial unique index limiting `profiles` to one `admin` and a `default_amount_due >= 0` check. Header says PROPOSAL ONLY — NOT APPLIED TO ANY DATABASE. |
+| P3 | `20240101000008_validate_financial_constraints.sql` | Validates the payments amount constraint and relaxes `audit_logs.user_id` / `payments.recorded_by` NOT NULL. Header says PROPOSAL ONLY — NOT APPLIED TO ANY DATABASE. It asserts there are no payment rows, which must not be assumed; validating a constraint on existing data can fail or block writes. |
+
+**Known migration risks (documented, not repaired in this phase):**
+
+- **DB-001 — ordering.** The Supabase CLI applies migrations in filename order. The `0004`–`0007` files sort before the `2024...` files, so the logical dependency order in this README is not a safe CLI order. Do not run `supabase db push` against an existing database until the ledger is reconciled and the filenames/order are reviewed. No migration file was renamed, reordered, deleted, or rewritten.
+- **DB-002 — `created_at` validation.** `0005` checks `information_schema.columns.data_type = 'timestamp'`, but the schema declares `created_at TIMESTAMPTZ` (`timestamp with time zone`). On the intended schema the check fails and `0005` raises an exception, so this is a confirmed migration blocker, not a conditional risk. Do not rename or edit historical files without the reconciliation gate.
+- **Payment timestamp truncation (`0005`).** `0005` runs `ALTER COLUMN payment_date TYPE DATE USING payment_date::DATE`, which permanently discards any time-of-day on existing payment rows when applied. Do not apply it without a verified backup and an explicit data-retention decision.
+- **DB-003/DB-004/DB-005 — access control.** Profiles SELECT permission, permissive authenticated reads, and duplicate policy names are documented in the migration history and the proposal-only files. They are not repaired by this repository-only phase. The proposal-only files 20240101000006/07/08 address some of these, but they must not be applied without the verified backup, isolated restore test, and ledger reconciliation required by the plan.
+- **DB-006 — PII in history.** The seed migration contains student names/numbers. Redaction requires a reviewed history rewrite, not a new migration; do not apply a proposal-only file as a substitute.
+- **Do not apply P3 casually.** Its header claims there are no payment rows. That must be verified, not assumed, before validating a constraint on live data.
+
+**No migration has been applied by this repository-only repair phase.** After the ledger is reconciled and a verified backup plus isolated restore test are available, apply only the historical files in a verified order, with a backup and rollback plan. Then run the read-only verification:
+
+- `node scripts/verify-database.mjs` (read-only; requires the service-role key and `SUPABASE_URL`; it does not prove RLS write protection).
+- `scripts/sql-verification.sql` (read-only; paste into the Supabase SQL editor) to check the policy view and view/amount definitions.
+
+Logical order for review (not a safe CLI order by filename):
 
 ```text
 supabase/migrations/20240101000000_initial_schema.sql
@@ -133,7 +155,10 @@ supabase/migrations/20240101000002_tighten_rls_and_payment_reversal.sql
 supabase/migrations/0004_harden_controls.sql
 supabase/migrations/0005_security_and_views.sql
 supabase/migrations/0006_security_hardening.sql
+supabase/migrations/0007_security_hardening.sql
 ```
+
+The three proposal-only files are intentionally excluded from the list.
 
 ### 3. Configure authentication
 
@@ -148,16 +173,30 @@ Session cookie flags, server-side rate limiting, CAPTCHA verification, and HTTPS
 termination are out-of-repo concerns (Supabase project, reverse proxy, or
 hosting layer). They are not configured here. Apply them in the Supabase project or reverse proxy before going live (see [Deployment](#deployment)).
 
+#### What bot protection and rate limiting actually do
+
+| Control | Active? | Where |
+|---|---|---|
+| Hidden honeypot on the login form | Yes (client-side only) | `src/pages/LoginPage.tsx` + `src/lib/bot-protection.ts` |
+| In-memory token bucket before `signInWithPassword` | Yes (client-side only; per page session, bypassable) | `src/lib/rate-limit.ts` + `src/services/auth.ts` |
+| `VITE_BOT_PROTECTION_ENABLED`, reCAPTCHA/Turnstile site keys | No | Configuration flags only; no widget, token, or server verification is wired up |
+| CAPTCHA / Turnstile verification | No | Not implemented |
+| Server-side/IP rate limiting | No | Must be configured in Supabase Auth or an Edge Function/reverse proxy |
+
+Do **not** describe the app as CAPTCHA-protected. The client-side controls are
+deterrents, not security boundaries. The authoritative login protection must be
+configured outside this repository.
+
 ## Environment Variables
 
 | Variable | Location | Purpose |
 |---|---|---|
-|| `VITE_SUPABASE_URL` | `.env` | Supabase project URL, shipped to the browser |
-|| `VITE_SUPABASE_ANON_KEY` | `.env` | **Public** anon key — safe to ship to the browser |
-|| `VITE_APP_ENV` | `.env` | `development` / `production` |
-|| `SUPABASE_URL` | `.env.seed` | Supabase project URL (server-side only) |
-|| `SUPABASE_SERVICE_ROLE_KEY` | `.env.seed` | **Admin-only** — never shipped to the browser, never committed |
-|| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_FULL_NAME` | `.env.seed` | Admin seed account |
+| `VITE_SUPABASE_URL` | `.env` | Supabase project URL, shipped to the browser |
+| `VITE_SUPABASE_ANON_KEY` | `.env` | **Public** anon key — safe to ship to the browser |
+| `VITE_APP_ENV` | `.env` | `development` / `production` |
+| `SUPABASE_URL` | `.env.seed` | Supabase project URL (server-side only) |
+| `SUPABASE_SERVICE_ROLE_KEY` | `.env.seed` | **Admin-only** — never shipped to the browser, never committed |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_FULL_NAME` | `.env.seed` | Admin seed account |
 
 ## Database
 
@@ -171,7 +210,7 @@ hosting layer). They are not configured here. Apply them in the Supabase project
 | `payment_reversals` | Audit records for reversed payments |
 | `audit_logs` | Insert/update/delete audit trail |
 
-All tables have Row Level Security enabled.
+All tables have Row Level Security enabled in the migration files; remote policy state is unverified (see DB-003/DB-004).
 
 ### Roles
 
@@ -184,23 +223,29 @@ The UI exposes edit/reverse controls to all users; an unauthorized action fails 
 
 ## Phase 1 — Database foundation & security
 
-Rebuilt for consistency and security without data loss.
+The repository contains the Phase 1 migration set. The remote ledger is unverified, so applied status is unknown; do not treat this section as a remote database report.
 
-**Migration `0005_security_and_views.sql`** (applied after `0004`):
+**Migration `0005_security_and_views.sql`** (historical; intended order after `0004`; applied status unverified):
 
 - Items 24–32: audit `user_id` nullable (no migration-time `NOT NULL` violation);
   owner (`admin`) access model; `payments.recorded_by` default `auth.uid()`;
-  `payment_date` as `DATE`; `created_at` preserved as `TIMESTAMPTZ`; foreign keys;
+  `payment_date` as `DATE`; `created_at` intended to stay `TIMESTAMPTZ`
+  (the validation check in this file is wrong; see DB-002); foreign keys;
   indexes; `UNIQUE(student_id, activity_id)`; centavos-only `CHECK` constraints.
 - Three read-only views (all totals exclude reversed payments):
   - `v_due_balances(student_due_id, student_id, activity_id, amount_due, total_paid, balance, payment_status)`
   - `v_activity_progress(activity_id, total_students, total_due, total_collected, total_remaining, paid_count, partial_count, unpaid_count, exempt_count)`
   - `v_student_totals(student_id, total_due, total_paid, total_balance, paid_count, partial_count, unpaid_count, exempt_count)`
 
-**Owner model.** Exactly one `admin` account may exist (`profiles.role = 'admin'`).
-Public sign-ups are disabled (`Authentication → Providers → Email`). Admins manage all
-records; regular users are read + may record payments only. Every RLS policy was
-reviewed in `0002`, `0004`, and `0005` (`0005` adds the views and audit fixes).
+These items describe the migration file. Applying them to an existing database requires the ledger reconciliation and backup/restore gate described in the migration section; they are not asserted as already applied here.
+
+**Owner model (intended).** Exactly one `admin` account is intended (`profiles.role = 'admin'`).
+Public sign-up is intended to be disabled in Supabase (`Authentication → Providers → Email`);
+verify the project setting separately. Admins are intended to manage all records,
+while regular users read and may record payments only. Policy review status is **not
+verified**: `0002` creates permissive `authenticated read` policies, `0007` does not
+remove them (DB-004), and `0007`/`20240101000006` collide on admin policy names
+(DB-005). Treat the policy set as pending reconciliation.
 
 **New scripts**
 
@@ -208,39 +253,49 @@ reviewed in `0002`, `0004`, and `0005` (`0005` adds the views and audit fixes).
 |---|---|
 | `scripts/seed-admin.mjs` | Creates the single owner account and admin profile |
 | `scripts/seed-roster.mjs` | Manually-entered new roster (replaces the old 41-student seed) |
-| `scripts/export-data.mjs` | JSON export for backup before cleanup |
-| `scripts/verify-database.mjs` | Runs the Phase 1 verification checklist |
+| `scripts/export-data.mjs` | JSON data export (5 tables by default; opt-in profiles/audit_logs); not a full Supabase backup |
+| `scripts/verify-database.mjs` | Read-only verification harness (service-role key; does not prove write RLS) |
+| `scripts/verify-rls-write-tests.mjs` | Isolated-DB-only RLS write test (INSERT/DELETE); never run against the existing or production database |
 
-Run `node scripts/verify-database.mjs` after applying the migrations to confirm owner
-auth, RLS, student/activity CRUD, the three views, reversed-payment exclusion, and that
-financial amounts remain integers.
+Run `node scripts/verify-database.mjs` (read-only) only after the ledger is reconciled and the verification environment is approved; it confirms owner/auth context, record counts, totals, reversal records, no duplicates, and that financial amounts remain integers. It does not prove write RLS. Use `scripts/verify-rls-write-tests.mjs` only against a separate, non-production test database with explicit confirmation flags; that script inserts and may delete a clearly marked student row. Neither script was run in this phase.
 
 ## Security
 
+Repository-artifact note: this README describes the files and controls in the repository. "Implemented" means the migration file or code path exists; it does not mean the remote database has been verified to contain the change.
+
 | # | Control | Status | Enforcement |
 |---|---|---|---|
-| 1 | Hide API keys | Implemented | `.env*` are templates; `.env` is Git-ignored. Only the public anon key is shipped to the browser. |
-| 2 | Purge Git secrets | Implemented | Full-history scan (`git log -p --all`, `git grep`) shows no credentials. |
-| 3 | Use public DB key | Implemented | The client always uses `VITE_SUPABASE_ANON_KEY`; the service-role key is loaded only by the admin seed script. |
-| 4 | Enable RLS | Implemented | All 7 tables RLS-enabled; policies tightened in `0002` and `0004`. |
+| 1 | Hide API keys | Implemented | `.env` is Git-ignored; only the `.env.example` / `.env.seed.example` templates are tracked. Only the public anon key is shipped to the browser. |
+| 2 | Purge Git secrets | Action required | No secret values are present in tracked application files as of this review, but a local `.env` exists (untracked) and `supabase/.temp/*` metadata is currently tracked. Removing the tracked metadata and rotating any real credentials require a separate hygiene change. |
+| 3 | Use public DB key | Implemented | The frontend reads only `VITE_SUPABASE_ANON_KEY`; the service-role key is used only by server-side seed/export/verification scripts. |
+| 4 | Enable RLS | Partial (unverified) | The schema enables RLS on all 7 tables. Remote policy state is unverified; DB-003 (profiles SELECT) and DB-004 (leftover authenticated read policies) remain open. |
 | 5 | Encrypt sensitive data | Implemented | `pgcrypto` enabled in `0004`; use it for symmetric encryption of sensitive columns. |
 | 6 | Enforce server-side auth | Implemented (server-side) | Supabase Auth + RLS; the SPA guards routes with `ProtectedRoute.tsx`. |
-| 7 | Lock record access | Implemented | RLS restricts reads to authenticated users and writes to `admin`. |
-||| 8 | Hash passwords | Implemented | Supabase Auth hashes at rest; `updatePassword` / `changePassword` route through `updateUser`. |
-||| 9 | Parameterize queries | Implemented | Supabase query builder only; no SQL string interpolation. |
-||| 10 | Validate all input | Implemented | Zod schemas + PostgreSQL `CHECK` constraints. |
-||| 11 | Escape user content | Implemented | React default escaping; CSV exports guard against formula injection. |
-||| 12 | Restrict file uploads | N/A | No upload widget exists. If added, enforce extensions, MIME types, and size limits. |
-||| 13 | Trim API responses | Implemented | `.limit()` on list queries (50–100 rows); explicit selects. |
-||| 14 | Add security headers | Action required | Headers are defined in `src/lib/security-headers.ts`; apply them in the reverse proxy. |
-||| 15 | Force HTTPS | Action required | Terminate TLS at the hosting layer; HSTS configured in `security-headers.ts`. |
-||| 16 | Scan dependencies | Implemented | `npm audit`; 0 critical, 0 high, 6 moderate (fixable via `npm update`). |
+| 7 | Lock record access | Unverified | Intended model is admin-only reads and admin writes; DB-003/DB-004 mean the remote policy state does not yet guarantee this. |
+| 8 | Hash passwords | Implemented | Supabase Auth hashes at rest; `updatePassword` / `changePassword` route through `updateUser`. |
+| 9 | Parameterize queries | Implemented | Supabase query builder only; no SQL string interpolation. |
+| 10 | Validate all input | Implemented | Zod schemas + PostgreSQL `CHECK` constraints. |
+| 11 | Escape user content | Implemented | React default escaping; CSV exports guard against formula injection. |
+| 12 | Restrict file uploads | N/A | No upload widget exists. If added, enforce extensions, MIME types, and size limits. |
+| 13 | Trim API responses | Partial | `.limit()` is used for list display only; do not derive dues status from a limited window (FE-002). |
+| 14 | Add security headers | Partial | `docker/nginx.conf` sends CSP, HSTS, Permissions-Policy, X-Frame-Options, and nosniff. Vercel/Netlify still need equivalent headers at the host. |
+| 15 | Force HTTPS | Configured (host-dependent) | HSTS is set in `docker/nginx.conf` and `src/lib/security-headers.ts`; it is only honored over HTTPS, so TLS must terminate at the host/proxy. |
+| 16 | Scan dependencies | Implemented (report only) | `npm audit` reports 11 vulnerabilities: 8 moderate, 2 high, 1 critical. Production-only: 2 high (react-router/react-router-dom). No dependency changes were made; upgrades require a separate reviewed change. |
 
-## Manual RLS checklist (proof that anon cannot read or write anything)
+## Manual and isolated write-based RLS checks
 
-No read-only SQL script can *attempt* an anon write from inside a session, so
-the definitive check is a live attempt. After the migrations are applied and
-the admin seed account exists:
+No read-only SQL script can *attempt* an anon write from inside a session, so the definitive check is a live attempt. There are two safe options:
+
+1. **Isolated automated write test** — `scripts/verify-rls-write-tests.mjs` performs an anonymous INSERT and may delete a clearly marked test student row. It is **not read-only** and must only run against a separate, non-production test database. It requires explicit flags (`CLASSPAY_ALLOW_WRITE_TESTS=true`, `CLASSPAY_CONFIRM_TEST_DATABASE_ISOLATED=true`, and the expected project ref) and is deliberately not run by CI. If the anonymous INSERT is allowed, the script cleans up with the service-role key; if it is killed before cleanup, remove the test row manually.
+2. **Manual dashboard/API checks** — after the migrations are applied and the admin seed account exists, perform the checks below.
+
+Do not run either option against the existing or production database. The automated script is a template for an isolated test project, not a full RLS matrix.
+
+Required environment for the isolated script: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (used only for cleanup), `VITE_SUPABASE_ANON_KEY`, and `CLASSPAY_TEST_PROJECT_REF`; the project ref in the URL must equal the expected ref. The script is never run by CI.
+
+### Manual dashboard/API checks
+
+After the migrations are applied and the admin seed account exists:
 
 1. **Anonymous INSERT** — In the Supabase dashboard, open the `students` table
    and try to insert a row as the `anon` role (or run an `INSERT` via the
@@ -255,20 +310,28 @@ the admin seed account exists:
 5. **Admin reversal** — Reverse a payment as admin. Expect: **accepted** and the
    payment becomes `is_reversed = true` with a row in `payment_reversals`.
 
-Run `node scripts/verify-database.mjs` (the automated harness) or the read-only
-SQL script `scripts/sql-verification.sql` to check the policy view and the
-view/amount definitions.
+Run `node scripts/verify-database.mjs` (the automated read-only harness) or the
+read-only SQL script `scripts/sql-verification.sql` to check the policy view and
+the view/amount definitions. The SQL script requires only catalog read access
+(Supabase SQL Editor or a read-only PostgreSQL role) and never mutates data.
+**Neither verification script was run against the remote project in this phase.**
 
 ## Credential hygiene
 
-The repository contains no secrets. The scan that confirmed this:
+No secret values are present in tracked application source as of this review. A
+local `.env` exists, is Git-ignored, and must never be committed. `supabase/.temp/*`
+CLI metadata is currently tracked and should be removed from the index in a
+separate, reviewed hygiene change. The scans below are examples for a follow-up
+audit; they are not proof that the entire Git history is clean.
 
 ```bash
 git log -p --all -- . ':(exclude)node_modules'
 git grep -I -E 'api[_-]?key|secret[_-]?key|password|token' -- ':!node_modules' ':!dist'
 ```
 
-`dist/`, `node_modules/`, `.env`, `.env.example`, and `.env.seed` are all covered by `.gitignore`.
+`.env`, `.env.*`, `dist/`, `node_modules/`, `supabase/.temp/`, and export
+artifacts are Git-ignored. `.env.example` and `.env.seed.example` are tracked
+templates and must contain placeholders only.
 
 If a secret is ever committed, revoke it first (Supabase dashboard + CI/CD), then rewrite history:
 
@@ -284,15 +347,22 @@ git push --force-with-lease origin main
 ### Dependency scanning
 
 ```bash
-npm audit                        # full audit
-npm audit --audit-level=high     # fail on high/critical
+npm audit                        # full report
+npm audit --audit-level=high     # report; currently reports known advisories
 ```
 
-Current state: **0 critical, 0 high, 6 moderate** — all dev dependencies, all fixable with `npm update`. CI gate:
+Current state: **11 vulnerabilities (8 moderate, 2 high, 1 critical)**. Production dependencies: **2 high** (react-router / react-router-dom 7.0.0–7.18.4). Dev-only: 1 critical (cross-spawn, Windows command-injection/argument-injection advisories) plus a moderate glob/minimatch chain. No dependency changes were made. `npm audit fix --force` would install `vite-plugin-pwa@1.1.0`, a breaking change, so upgrades require a separate reviewed change. The GitHub Actions audit job is informational (`continue-on-error`) so the baseline's known advisories do not block lint/test/build; it is not a gate.
+
+CI checks:
 
 ```bash
-npm run lint && npm test && npm run build && npm audit --audit-level=high
+npm run lint && npm test && npm run build
 ```
+
+`.github/workflows/ci.yml` runs `npm ci`, lint, tests, the production build, and
+a separate informational `npm audit` job. It does not run migrations, connect to
+a Supabase project, or deploy, and it holds no production credentials. The
+workflow was added in this phase but has not yet run on GitHub.
 
 ## Deployment
 
@@ -302,7 +372,7 @@ npm run lint && npm test && npm run build && npm audit --audit-level=high
 2. Import the project.
 3. Add the environment variables below (Settings → Environment Variables / Build & deploy → Environment).
 4. Build command: `npm run build`; output directory: `dist`.
-5. The repository ships `vercel.json` (Vercel) and `netlify.toml` (Netlify) with a catch-all SPA rewrite, so no manual rewrite is needed.
+5. The repository ships `vercel.json` (Vercel) and `netlify.toml` (Netlify) with an SPA fallback. **Known issue (SEC-003):** `vercel.json` uses a legacy catch-all route without a filesystem handler, so it may rewrite `/assets/*` to `index.html`. Verify asset loading after deploy, or replace it with a filesystem-aware rewrite before relying on it.
 
 | Variable | Location | Purpose |
 |---|---|---|
@@ -324,17 +394,21 @@ Internal port: 8080 (Nginx)
 Default host ports: 8080 for `classpay-app` (override with `CLASSPAY_PORT`) and 8081 for `classpay-app-preview` (override with `CLASSPAY_PREVIEW_PORT`)
 Health endpoint: `/healthz`
 
-Build the image:
+Build the image. The build now fails fast if `VITE_SUPABASE_URL` or
+`VITE_SUPABASE_ANON_KEY` is missing or still a placeholder, so always pass the
+public build args:
 
 ```bash
-docker build -t classpay:latest .
+docker build \
+  --build-arg VITE_SUPABASE_URL=https://your-project-ref.supabase.co \
+  --build-arg VITE_SUPABASE_ANON_KEY=your-anon-key \
+  --build-arg VITE_APP_ENV=production \
+  -t classpay:latest .
 ```
 
-For a production Supabase build, pass the public Vite vars as build args (Vite inlines them; rebuild after changing them):
-
-```bash
-docker build --build-arg VITE_SUPABASE_URL=https://your-project-ref.supabase.co --build-arg VITE_SUPABASE_ANON_KEY=your-anon-key --build-arg VITE_APP_ENV=production -t classpay:latest .
-```
+A bare `docker build -t classpay:latest .` without these args is expected to
+fail. This prevents shipping an image that silently points at a placeholder
+Supabase project.
 
 Start with Docker Compose (reads `VITE_*` from `.env` as build args). This builds and starts both the primary and preview containers:
 
@@ -409,8 +483,15 @@ Never pass `SUPABASE_SERVICE_ROLE_KEY` or any server-side secret to the Docker b
 
 ### Keep-alive (optional, free)
 
-A GitHub Actions cron workflow keeps the hosting project awake so the Free tier
-does not pause. See `.github/workflows/keepalive.yml`.
+A GitHub Actions cron workflow is intended to keep the hosting project awake so
+the Free tier does not pause. See `.github/workflows/keepalive.yml`.
+
+**Known issue (SEC-001):** as committed, the workflow sends literal `***`
+values instead of reading a Supabase key from repository secrets, and it treats
+HTTP 401 as success. It also runs daily (`59 3 * * *`) while its comment says
+every five minutes. Do not rely on this workflow until those headers and the
+success check are corrected; a green run does not currently prove the project
+was reached.
 
 **60-day workflow-disable caveat** — GitHub may disable a workflow run (and the
 workflow itself) after ~60 days of no activity. If the keep-alive workflow is
@@ -422,22 +503,25 @@ not create database backups and does not replace Point-in-Time Recovery (PITR).
 ### HTTPS and security headers
 
 1. Terminate TLS at the hosting layer (Vercel, Netlify, or a reverse proxy).
-2. Apply the headers defined in `src/lib/security-headers.ts`. At minimum:
-   - `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`
+2. Apply the headers defined in `src/lib/security-headers.ts`. The Docker image
+   already sends them from `docker/nginx.conf`. At minimum:
+   - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (no preload; preload is deliberate and requires subdomain verification)
    - `Content-Security-Policy` (full value in the source file)
-   - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`
+   - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+     `Referrer-Policy: strict-origin-when-cross-origin`,
+     `Permissions-Policy` (see `docker/nginx.conf`)
 3. For local development, enable `server.https` in `vite.config.ts` and terminate TLS in production.
 
 ### Supabase production checklist
 
-- [x] Disable public sign-ups (`Authentication → Providers → Email`).
-- [x] Run `npm run seed:admin`.
-- [x] Run all 9 migrations in order.
-- [ ] Enable database backups / point-in-time recovery (manual JSON export
-      replaces automated backups on the free tier — see Backup & Restore).
+- [ ] Verify public sign-ups are disabled (`Authentication → Providers → Email`). This is a Supabase project setting and was not verified in this phase.
+- [ ] Verify the single owner account exists (`npm run seed:admin` only if it does not). This was not verified in this phase.
+- [ ] Reconcile the remote migration ledger (10 files: 7 historical, 3 proposal-only) and confirm exactly which historical migrations are applied. Do not apply the three proposal-only files.
+- [ ] Enable database backups / point-in-time recovery. A manual JSON export is **not** a full backup and does not replace automated backups or PITR — see Backup & Restore.
 - [ ] Configure custom SMTP for authentication emails.
 - [ ] Set session cookie flags (`Secure`, `SameSite=Lax`, `HttpOnly`) in Supabase `Authentication → Settings → Cookie Configuration` (out-of-repo action).
-- [ ] Apply the security headers from `src/lib/security-headers.ts` at the reverse proxy (out-of-repo action).
+- [ ] Apply the security headers from `src/lib/security-headers.ts` at the reverse proxy/host (out-of-repo action; the Docker image already does this via nginx).
+- [ ] Remove tracked `supabase/.temp/*` metadata from the Git index in a separate hygiene change.
 - [x] Never expose the service-role key in the frontend.
 
 ## Project Structure
@@ -445,19 +529,26 @@ not create database backups and does not replace Point-in-Time Recovery (PITR).
 ```text
 classpay/
 ├── public/                      # Static assets
+├── .github/
+│   └── workflows/
+│       ├── ci.yml                 # lint/test/build + informational audit; no DB/deploy
+│       └── keepalive.yml
 ├── scripts/
-│   ├── export-data.mjs            # Backup of existing data to JSON
+│   ├── export-data.mjs            # JSON data export (not a full Supabase backup)
 │   ├── seed-admin.mjs             # Creates the single owner account
 │   ├── seed-roster.mjs            # Manually-entered new roster
-│   └── verify-database.mjs        # Phase 1 verification harness
+│   ├── sql-verification.sql       # Read-only SQL verification
+│   ├── verify-database.mjs        # Read-only verification harness
+│   └── verify-rls-write-tests.mjs # Isolated-DB-only RLS write test; not run by CI
 ├── src/
 │   ├── types/
 │   │   ├── database.ts            # Central Supabase database types
 │   │   └── index.ts               # Central application-level models
 │   ├── lib/
-│   │   ├── bot-protection.ts      # Honeypot + reCAPTCHA/Turnstile config
+│   │   ├── bot-protection.ts      # Honeypot + CAPTCHA/Turnstile config only (no CAPTCHA implementation)
 │   │   ├── rate-limit.ts          # Token-bucket login rate limiter
-│   │   └── security-headers.ts    # CSP, HSTS, X-Frame-Options etc.
+│   │   ├── security-headers.ts    # CSP, HSTS, X-Frame-Options etc.
+│   │   └── supabase-config.ts     # Production fail-fast Supabase config validation
 │   ├── pages/
 │   │   ├── ForgotPasswordPage.tsx
 │   │   ├── LoginPage.tsx
@@ -466,8 +557,7 @@ classpay/
 │   │   ├── ActivitiesPage.tsx
 │   │   ├── PaymentsPage.tsx
 │   │   ├── ReportsPage.tsx
-│   │   ├── SettingsPage.tsx
-│   │   └── main.tsx                # React 19 StrictMode bootstrap
+│   │   └── SettingsPage.tsx
 │   ├── services/
 │   │   ├── auth.ts
 │   │   ├── students.ts
@@ -497,15 +587,18 @@ classpay/
 
 ## Testing
 
-Covers currency/date formatting and centralized payment calculations (85 tests total):
+Covers configuration validation, currency/date formatting, and centralized payment calculations (97 tests across 11 files):
 
-- **Payments** — 24 tests: reversed payments, unpaid/partial/paid/exempt statuses, overpayment handling, multiple partial payments, duplicate-submit prevention, receipt generation, financial calculations.
-- **Activities** — 16 tests: activity service (create/update/archive/delete), dues assignment, exemptions, roster sync.
-- **Dashboard** — 4 tests: dashboard service using DB views; archived-student exclusion; date-range filtering.
-- **Reports** — 7 tests: report filters, payment-status filtering, summary report consistency.
-- **Backup** — 11 tests: structural validation, intra-payload issues, conflict detection, all-or-nothing import with rollback.
-- **Formatters** — 16 tests: date/date/time/currency/id utilities, status colors/labels, debounce, title case.
-- **Students** — 8 tests: pagination/filtering, create/update/archive, duplicate-due prevention on bulk import.
+- **Payments** — reversed payments, unpaid/partial/paid/exempt statuses, overpayment handling, multiple partial payments, duplicate-submit prevention, receipt generation, and financial calculations.
+- **Activities** — activity service (create/update/archive/delete), dues assignment, exemptions, roster sync.
+- **Dashboard** — dashboard service using DB views; archived-student exclusion; date-range filtering.
+- **Reports** — report filters, payment-status filtering, summary report consistency.
+- **Backup** - structural validation, intra-payload issues, conflict detection, and best-effort (not atomic) import with partial rollback.
+- **Formatters** — date/date/time/currency/id utilities, status colors/labels, debounce, title case.
+- **Students** — pagination/filtering, create/update/archive, duplicate-due prevention on bulk import.
+- **Supabase config** — missing production URL/key, placeholder rejection, service-role-key rejection, and non-production fallback behavior.
+
+The test command uses `--no-file-parallelism` for deterministic worker startup on constrained Windows hosts; the suite is the same 97 tests.
 
 ```bash
 npm test
@@ -519,52 +612,55 @@ CSV exports escape quotes and newlines and prefix formula-like values to prevent
 
 ## Backup and Restore
 
-**Export** — Settings → Data Management → Export All Data. The JSON backup covers students, activities, dues, payments, and reversals.
+> **JSON export/import is data backup, not a full Supabase project backup.** It covers application tables only. It does not include auth users/roles, RLS policies, grants, functions, triggers, views, storage, custom domains, or the migration ledger. It is not a substitute for a verified database backup or Point-in-Time Recovery (PITR). A backup is verified only after completeness checks and a successful restore test in an isolated environment.
 
-**Import** — Settings → Data Management → Import Data. The import validates the file structure, checks intra-payload integrity, detects database conflicts, previews the result, and upserts in dependency order (students → activities → dues → payments → reversals → audit_logs). On conflict, it rolls back the failed batch.
+**Export** — Settings → Data Management → Export All Data produces a JSON data export of `students`, `collection_activities`, `student_dues`, `payments`, and `payment_reversals`. The CLI `scripts/export-data.mjs` uses the same five tables by default and can optionally include `profiles` and `audit_logs` (`--include-profiles`, `--include-audit-logs`) because those contain sensitive account/audit data. The CLI paginates reads, writes a new file with restrictive permissions, refuses to overwrite unless `--force` is used, and refuses to write inside `src/`, `public/`, `dist/`, `node_modules/`, or `.git/`. It requires the service-role key and must never be run against production without separate approval.
+
+**Import** — Settings → Data Management → Import Data. The import validates the file structure, checks intra-payload integrity, detects database conflicts, previews the result, and upserts in dependency order (students → activities → dues → payments → reversals). It does **not** import `profiles` or `audit_logs`, even if those tables are present in the file. It is **not atomic**: on failure it attempts a best-effort rollback, but the rollback is known to be incomplete for rows inserted by the failed import and uses an unsupported upsert form (`SV-002`). Do not treat an import as all-or-nothing until that is fixed and verified in an isolated environment. The import does not restore RLS policies, grants, functions, auth users, or the migration ledger.
 
 **CSV report export** — The Reports page generates CSV exports for all report types. Reversed payments are excluded. CSV files escape quotes, newlines, and prefix formula-like values to prevent spreadsheet injection.
 
-**Backup verification** — After importing a backup, run `node scripts/verify-database.mjs` to confirm data integrity (record counts, totals, reversal records, no duplicates).
+**Backup verification** — After importing a backup, run `node scripts/verify-database.mjs` (read-only; service-role key and `SUPABASE_URL` required) to confirm data integrity (record counts, totals, reversal records, no duplicates). This does not prove RLS write protection. For a real disaster-recovery test, restore into an isolated environment and repeat the verification there; a successful export file alone is not a verified backup.
 
 ## Known Limitations
 
-- Dues are not generated automatically from activities; the "Sync Roster"
-  button adds missing dues without duplicating existing ones.
-- Payment reversal is not atomic (best-effort rollback only); builds on the
-  database RPC `reverse_payment` for critical paths.
+- Dues are not generated automatically from activities. Service methods exist,
+  but the current Activities UI does not expose a working Sync Roster control
+  (`FE-009`); do not assume it is available.
+- Payment reversal is performed through the `reverse_payment` RPC defined in
+  `0006_security_hardening.sql`. The function updates the payment and inserts
+  the reversal record in one database transaction, and `0007` revokes EXECUTE
+  from PUBLIC/anon. Whether it is deployed remotely is unverified because the
+  migration ledger is unverified. Do not bypass it with direct table writes.
+- A JSON export/import is a data export, not a full Supabase project backup. It does not include auth users, RLS policies, grants, functions, triggers, views, storage, or the migration ledger. The import is not atomic and its rollback is incomplete (`SV-002`).
 - The UI does not hide admin-only actions from mayors; database RLS is the
   enforcement layer.
-- Public sign-up is disabled; registration goes through the admin seed script.
+- Public sign-up is intended to be disabled in Supabase; this repository cannot
+  verify the project setting.
 - Report classification filtering scopes the student list, not fully to dues
   and payments.
 - Server-side controls (rate limiting, CAPTCHA verification, session cookie
   flags, HTTPS termination) live in the Supabase deployment, not this
-  repository.
+  repository. The login honeypot and token bucket are client-side deterrents
+  only.
 - PWA: the service worker caches the shell and static assets only. The
   application's data layer relies on Supabase Realtime over WebSockets and
   therefore needs the browser and network connected; there is no full offline
   mode.
-- Supabase Free has no guaranteed automated backups. Use the JSON export/import
-  flow, and the keep-alive GitHub Action, for preservation and activity
-  prevention — never claim scheduled backups exist.
+- Supabase Free has no guaranteed automated backups. A JSON export/import is not a verified disaster-recovery backup. Use a verified database backup or PITR where the plan supports it, and test a restore in an isolated environment. The keep-alive workflow only pings Supabase; it does not create backups.
+- `scripts/seed-roster.mjs` filters existing rows by `student_number` but does not include `student_number` in its insert payload (`SCR-001`). Re-running it can create duplicate or NULL-numbered students. Do not run it against a real roster until that is fixed and verified.
+- The migration files are not applied by this phase and must not be run with `supabase db push` until DB-001–DB-006 and the migration ledger are reconciled.
 
 ## Roadmap
 
 - **Phase 0 — Build recovery & architecture cleanup** — Complete.
-- **Phase 1 — Database foundation & security** — Complete.
-- **Phase 2 — Students** — Complete (add/edit/view/archive/restore/search/
-  filter/sort/paginate, bulk import, CSV import with column mapping).
-- **Phase 3 — Activities and dues** — Complete (create/edit/archive/restore,
-  dues assignment, sync roster, exemptions).
-- **Phase 4 — Payments** — Complete (full/partial/multiple payments, overpayment
-  confirmation, reversal, receipt, cross-client realtime sync).
-- **Phase 5 — Dashboard and reports** — Complete (dashboard cards, 5 charts,
-  6 report types, CSV export, JSON backup/restore).
-- **Phase 6 — PWA and deployment** — Complete (manifest, service worker,
-  vercel.json/netlify.toml, keep-alive GitHub Action).
-- **Phase 7 — Hardening** — Complete (85/85 tests passing, lint clean, RLS
-  verified).
+- **Phase 1 — Database foundation & security** — Migration files exist, but remote application is unverified and DB-001–DB-006 block a fresh `supabase db push`. Do not treat this phase as deployed.
+- **Phase 2 — Students** — Implemented; known edit-form and import gaps remain (`FE-003`).
+- **Phase 3 — Activities and dues** — Implemented; the Activities UI lacks a working sync-roster/restore/exemption surface (`FE-009`).
+- **Phase 4 — Payments** — Implemented; known status-window and receipt-balance issues remain (`FE-002`, `FE-005`).
+- **Phase 5 — Dashboard and reports** — Implemented; report date filtering and archived-activity totals have known bugs (`FE-001`, `FE-006`). JSON export/import exists but the import is not atomic.
+- **Phase 6 — PWA and deployment** — Configuration present; the keep-alive workflow is currently non-functional (`SEC-001`) and the Vercel rewrite needs verification (`SEC-003`).
+- **Phase 7 - Repository hardening** - Local checks verified on Dec 5 2026: lint clean, 97/97 tests passing, production build succeeds. Remote database fixes remain pending ledger reconciliation and the backup/restore gate.
 
 ## License
 

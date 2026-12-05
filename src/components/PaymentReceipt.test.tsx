@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
 import { PaymentReceipt } from './PaymentReceipt';
-import { formatCurrency } from '@/utils/formatters';
+import { formatCurrency, formatDate } from '@/utils/formatters';
 import type { CollectionActivity, PaymentWithRelations, Student, StudentDueWithRelations } from '@/types';
 
 const student: Student = {
@@ -62,53 +62,56 @@ function makePayment(
   };
 }
 
-function receiptHtml(payments: PaymentWithRelations[]): string {
-  const { container } = render(<PaymentReceipt payments={payments} applicationName="ClassPay" />);
+function receiptHtml(payment: PaymentWithRelations): string {
+  const { container } = render(<PaymentReceipt payment={payment} applicationName="ClassPay" />);
   return container.querySelector('#receipt-print-area')?.innerHTML ?? '';
 }
 
 describe('PaymentReceipt', () => {
-  it('excludes reversed payments from the total and balance', () => {
-    const html = receiptHtml([
-      makePayment({ id: 'p-1', amount: 4000 }),
-      makePayment({ id: 'p-2', amount: 5000 }),
-      makePayment({ id: 'p-reversed', amount: 5000, is_reversed: true, reversed_at: '2026-02-03T00:00:00.000Z', reversal_reason: 'Wrong amount' }),
-    ]);
+  it('renders the recorded payment and remaining balance', () => {
+    const html = receiptHtml(makePayment({ id: 'p-1', amount: 4000 }));
 
-    expect(html).toContain(formatCurrency(9000));
-    expect(html).toContain(formatCurrency(1000));
-    expect(html).not.toContain(formatCurrency(14000));
-    expect(html).toMatch(/reversed payment/i);
+    expect(html).toContain('ClassPay');
+    expect(html).toContain('Student Payment Receipt');
+    expect(html).toContain('Reyes Juan');
+    expect(html).toContain('School Supplies');
+    expect(html).toContain(formatCurrency(4000));
+    expect(html).toContain('cash');
+    expect(html).toContain(formatDate('2026-02-01'));
+    expect(html).toContain(formatCurrency(6000));
   });
 
-  it('renders a valid receipt when there are no payments', () => {
-    const html = receiptHtml([]);
+  it('escapes HTML in student, activity, and reference data', () => {
+    const html = receiptHtml(
+      makePayment({
+              id: 'p-<script>alert(1)</script>',
+              amount: 1000,
+              reference_number: '<img src=x onerror=alert(1)>',
+        student_due: {
+          ...due,
+          student: { ...student, last_name: '<b>Reyes</b>' },
+          activity: { ...activity, name: '<i>Activity</i>' },
+        },
+      }),
+    );
 
-    expect(html).toContain('No active payments');
-    expect(html).toContain(formatCurrency(0));
-  });
-
-  it('states that the payment was made outside ClassPay and is not processed by ClassPay', () => {
-    const html = receiptHtml([makePayment({ id: 'p-1', amount: 5000 })]);
-
-    expect(html).toContain('made outside ClassPay');
-    expect(html).toContain('does not collect, receive, process, hold, or transfer money');
-  });
-
-  it('shows zero paid and the full balance when every payment is reversed', () => {
-    const html = receiptHtml([
-      makePayment({ id: 'p-reversed', amount: 5000, is_reversed: true, reversed_at: '2026-02-03T00:00:00.000Z', reversal_reason: 'Reversed' }),
-    ]);
-
-    expect(html).toContain(formatCurrency(0));
-    expect(html).toContain(formatCurrency(10000));
-    expect(html).toMatch(/reversed payment/i);
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('&lt;b&gt;Reyes&lt;/b&gt;');
   });
 
   it('clamps an overpayment to a zero remaining balance', () => {
-    const html = receiptHtml([makePayment({ id: 'p-1', amount: 12000 })]);
+    const html = receiptHtml(makePayment({ id: 'p-1', amount: 12000 }));
 
     expect(html).toContain(formatCurrency(12000));
     expect(html).toContain(formatCurrency(0));
+  });
+
+  it('shows N/A when recorded_by is missing', () => {
+    const html = receiptHtml(makePayment({ id: 'p-1', amount: 1000 }));
+
+    expect(html).toContain('N/A');
   });
 });

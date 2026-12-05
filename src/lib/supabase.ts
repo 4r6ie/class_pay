@@ -1,23 +1,22 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+import { resolveSupabaseConfig } from './supabase-config';
 
 import type { Database } from '@/types/database';
 
-let supabase: SupabaseClient;
+const isProduction =
+  import.meta.env.PROD || import.meta.env.VITE_APP_ENV === 'production';
 
-if (!supabaseUrl || !supabaseAnonKey || supabaseUrl.includes('your-project-ref')) {
-  console.warn(
-    'Supabase environment variables not configured. ' +
-    'Copy .env.example to .env and add your Supabase URL and Anon Key.'
-  );
-  supabase = createClient('https://placeholder.supabase.co', 'placeholder-key');
-} else {
-  supabase = createClient(supabaseUrl, supabaseAnonKey);
-}
+const config = resolveSupabaseConfig({
+  url: import.meta.env.VITE_SUPABASE_URL,
+  anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+  appEnv: import.meta.env.VITE_APP_ENV,
+  isProduction,
+});
 
-export { supabase };
+// The anon key is safe for the browser. The service-role key must never be read
+// or bundled by this application; Vite only exposes variables prefixed VITE_.
+export const supabase = createClient(config.url, config.anonKey);
 
 // Central database type (see src/types/database.ts).
 export type { Database };

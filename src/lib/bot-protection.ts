@@ -1,9 +1,14 @@
 // Bot protection / anti-bot configuration.
 //
-// The SPA itself cannot solve a captcha: the token must be verified server-side.
-// This module only centralises the frontend-facing configuration (site keys)
-// and provides a honeypot field plus a validation hook so the login flow can be
-// hardened without scattering environment handling through every component.
+// IMPORTANT: This repository does not implement CAPTCHA, reCAPTCHA, Turnstile,
+// or any server-side token verification. VITE_BOT_PROTECTION_ENABLED is
+// configuration-only and is disabled by default. The only active anti-bot
+// control is the hidden honeypot in LoginPage. Do not describe this app as
+// CAPTCHA-protected.
+//
+// The SPA itself cannot solve a captcha: a token would need to be verified
+// server-side. This module only centralizes frontend configuration and provides
+// a honeypot field plus a validation hook. It does not add server enforcement.
 //
 // Environment variables (frontend only):
 //   VITE_BOT_PROTECTION_ENABLED  - set to "true" to enable checks
@@ -27,12 +32,19 @@ export const BOT_PROTECTION_CONFIG: BotProtectionConfig = {
   honeypotLabel: 'Leave this field empty if you are human',
 };
 
-/** True when at least one captcha provider is configured. */
+/** True when at least one captcha provider is configured.
+ *  NOTE: configuration only; no provider or server verification is wired up.
+ */
 export function isCaptchaConfigured(): boolean {
   return Boolean(BOT_PROTECTION_CONFIG.recaptchaV3SiteKey || BOT_PROTECTION_CONFIG.turnstileSiteKey);
 }
 
-/** True when bot protection is fully enabled (captcha + honeypot). */
+/**
+ * True when bot protection is fully enabled (captcha + honeypot).
+ * NOTE: the login page does not call this and does not verify a CAPTCHA token.
+ * Returning true would only mean the site keys are present; it is not a
+ * server-side control.
+ */
 export function isBotProtectionEnabled(): boolean {
   return BOT_PROTECTION_CONFIG.enabled && isCaptchaConfigured();
 }

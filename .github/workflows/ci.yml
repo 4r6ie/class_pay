@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, test, and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+        env:
+          # Non-functional placeholders only. CI does not deploy and holds no
+          # production Supabase credentials. The build check verifies that the
+          # production bundle compiles; the separate config unit test covers
+          # missing-production-env fail-fast behavior.
+          VITE_SUPABASE_URL: https://placeholder.supabase.co
+          VITE_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+          VITE_APP_ENV: production
+
+  dependency-audit:
+    name: Dependency audit (report)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Informational: the current lockfile has known advisories. Dependency
+    # upgrades require a separate reviewed change; this job reports, it does not
+    # block lint/test/build.
+    continue-on-error: true
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+# This workflow intentionally does not run database migrations, connect to a
+# Supabase project, or deploy. It is independent of production credentials.

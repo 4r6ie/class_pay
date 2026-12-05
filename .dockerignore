@@ -23,6 +23,13 @@ src/test
 !.env.seed.example
 *.local
 
+# Backup / export artifacts may contain PII; never bake them into an image
+data-export
+backups
+*.db-export.json
+*.data-export.json
+classpay-backup-*
+
 # Logs, temporary files, and OS noise
 *.log
 tmp

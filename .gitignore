@@ -13,6 +13,19 @@ dev-dist
 dist-ssr
 *.local
 
+# Backup / export artifacts (contain student, payment, or audit data)
+data-export/
+backups/
+*.db-export.json
+*.data-export.json
+classpay-backup-*
+
+# Supabase CLI local link/cache metadata (not application source)
+supabase/.temp/
+
+# Test/build coverage output
+coverage/
+
 # Environment variables (never commit secrets)
 .env
 .env.*

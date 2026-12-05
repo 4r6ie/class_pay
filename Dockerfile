@@ -26,7 +26,21 @@ ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
     VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY \
     VITE_APP_ENV=$VITE_APP_ENV
 
-RUN npm run build \
+# Fail the image build instead of shipping a bundle that cannot reach Supabase.
+# Only the public URL and anon key belong here; never pass a service-role key.
+RUN set -eu; \
+    if [ -z "${VITE_SUPABASE_URL}" ] || [ -z "${VITE_SUPABASE_ANON_KEY}" ]; then \
+      echo "ERROR: VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are required build args." >&2; \
+      echo "Pass the public anon key only; never pass SUPABASE_SERVICE_ROLE_KEY." >&2; \
+      exit 1; \
+    fi; \
+    case "${VITE_SUPABASE_URL}" in \
+      *placeholder*|*your-project-ref*) \
+        echo "ERROR: VITE_SUPABASE_URL is still a placeholder. Set the real project URL." >&2; \
+        exit 1; \
+        ;; \
+    esac; \
+    npm run build \
  && find dist -type f -name '*.map' -delete
 
 # ---------- runtime ----------

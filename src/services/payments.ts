@@ -40,6 +40,8 @@ export interface ReversePaymentData {
   reason: string;
 }
 
+const PAYMENTS_PAGE_SIZE = 1000;
+
 export class PaymentsService {
   async getStudentDues(filters: StudentDueFilters = {}) {
     let query = supabase
@@ -61,29 +63,61 @@ export class PaymentsService {
     };
   }
 
+  /**
+   * Loads every matching payment, page by page.
+   *
+   * Status/balance calculations must see the whole payment history for a due,
+   * not just the newest 50 rows. PostgREST caps a single response, so this
+   * loops with `.range()` until a short page is returned.
+   */
   async getPayments(filters: PaymentFilters = {}) {
-    let query = supabase
+    const payments: PaymentWithRelations[] = [];
+
+    // Defensive upper bound: 1,000 pages (1,000,000 payments).
+    for (let page = 0; page < 1000; page++) {
+      let query = supabase
+        .from('payments')
+        .select(
+          '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
+        )
+        .order('payment_date', { ascending: false })
+        .order('id', { ascending: false })
+        .range(page * PAYMENTS_PAGE_SIZE, (page + 1) * PAYMENTS_PAGE_SIZE - 1);
+
+      if (filters.activityId) {
+        query = query.eq('student_due.activity_id', filters.activityId);
+      }
+
+      if (filters.studentId) {
+        query = query.eq('student_due.student_id', filters.studentId);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        return { data: payments, error };
+      }
+
+      const rows = (data || []) as PaymentWithRelations[];
+      payments.push(...rows);
+
+      if (rows.length < PAYMENTS_PAGE_SIZE) {
+        break;
+      }
+    }
+
+    return { data: payments, error: null };
+  }
+
+  /** Loads one payment with its joined student/activity relations. */
+  async getPayment(id: string) {
+    const { data, error } = await supabase
       .from('payments')
       .select(
         '*, student_due:student_dues(*, student:students(*), activity:collection_activities(*))'
       )
-      .order('payment_date', { ascending: false });
-
-    if (filters.activityId) {
-      query = query.eq('student_due.activity_id', filters.activityId);
-    }
-
-    if (filters.studentId) {
-      query = query.eq('student_due.student_id', filters.studentId);
-    }
-
-    query = query.order('payment_date', { ascending: false }).limit(50);
-
-    const { data, error } = await query;
-    return {
-      data: (data || []) as PaymentWithRelations[],
-      error,
-    };
+      .eq('id', id)
+      .single();
+    return { data: data as PaymentWithRelations | null, error };
   }
 
   /** Every payment for one due, including reversed rows (callers filter). */

@@ -6,7 +6,7 @@ import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { Modal, ConfirmDialog } from '../components/ui/Modal';
 import { formatCurrency, parseCurrency } from '../utils/formatters';
-import { Plus, Edit, Eye, Archive, Loader2, Trash2, AlertCircle } from 'lucide-react';
+import { Plus, Edit, Eye, Archive, Loader2, Trash2, AlertCircle, RefreshCw, RotateCcw } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -35,7 +35,9 @@ export function ActivitiesPage() {
     createActivityWithAssignment,
     updateActivity,
     archiveActivity,
+    restoreActivity,
     deleteActivity,
+    syncRoster,
   } = useActivities();
   const { showToast } = useToast();
   const [showArchived, setShowArchived] = useState(false);
@@ -43,7 +45,9 @@ export function ActivitiesPage() {
   const [editingActivity, setEditingActivity] = useState<CollectionActivity | null>(null);
   const [viewingActivity, setViewingActivity] = useState<CollectionActivity | null>(null);
   const [archivingActivity, setArchivingActivity] = useState<CollectionActivity | null>(null);
+  const [restoringActivity, setRestoringActivity] = useState<CollectionActivity | null>(null);
   const [deletingActivity, setDeletingActivity] = useState<CollectionActivity | null>(null);
+  const [syncingActivity, setSyncingActivity] = useState<CollectionActivity | null>(null);
 
   const createForm = useForm<ActivityForm>({
     resolver: zodResolver(activitySchema),
@@ -148,6 +152,39 @@ export function ActivitiesPage() {
     } catch (err) {
       console.error('Error archiving activity:', err);
       showToast(err instanceof Error ? err.message : 'Failed to archive activity', 'error');
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!restoringActivity) return;
+
+    try {
+      const { error: restoreError } = await restoreActivity(restoringActivity.id);
+      if (restoreError) throw restoreError;
+      setRestoringActivity(null);
+      showToast('Activity restored successfully', 'success');
+    } catch (err) {
+      console.error('Error restoring activity:', err);
+      showToast(err instanceof Error ? err.message : 'Failed to restore activity', 'error');
+    }
+  };
+
+  const handleSyncRoster = async () => {
+    if (!syncingActivity) return;
+
+    try {
+      const { data: addedCount, error: syncError } = await syncRoster(syncingActivity.id);
+      if (syncError) throw syncError;
+      setSyncingActivity(null);
+      showToast(
+        addedCount > 0
+          ? `Added ${addedCount} student ${addedCount === 1 ? 'due' : 'dues'} from the active roster`
+          : 'Roster already in sync — no new dues created',
+        'success'
+      );
+    } catch (err) {
+      console.error('Error syncing activity roster:', err);
+      showToast(err instanceof Error ? err.message : 'Failed to sync roster', 'error');
     }
   };
 
@@ -281,11 +318,34 @@ export function ActivitiesPage() {
                             <Button
                               variant="ghost"
                               size="sm"
+                              onClick={() => setSyncingActivity(activity)}
+                              className="h-8 w-8 p-0 text-primary-600 hover:text-primary-700 hover:bg-primary-50"
+                              aria-label="Sync activity roster"
+                              title="Create dues for active students missing from this activity"
+                            >
+                              <RefreshCw className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {!activity.is_archived && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
                               onClick={() => setArchivingActivity(activity)}
                               className="h-8 w-8 p-0 text-amber-600 hover:text-amber-700 hover:bg-amber-50"
                               aria-label="Archive activity"
                             >
                               <Archive className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {activity.is_archived && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setRestoringActivity(activity)}
+                              className="h-8 w-8 p-0 text-green-600 hover:text-green-700 hover:bg-green-50"
+                              aria-label="Restore activity"
+                            >
+                              <RotateCcw className="h-4 w-4" />
                             </Button>
                           )}
                           {activity.is_archived && (
@@ -435,6 +495,26 @@ export function ActivitiesPage() {
         message={`Are you sure you want to archive "${archivingActivity?.name}"? This will make it inactive for new payments but preserve all historical records.`}
         confirmText="Archive"
         variant="destructive"
+      />
+
+      {/* Restore Confirmation */}
+      <ConfirmDialog
+        isOpen={!!restoringActivity}
+        onClose={() => setRestoringActivity(null)}
+        onConfirm={handleRestore}
+        title="Restore Activity"
+        message={`Restore "${restoringActivity?.name}"? It will become active again and available for new payment records.`}
+        confirmText="Restore"
+      />
+
+      {/* Roster Sync Confirmation */}
+      <ConfirmDialog
+        isOpen={!!syncingActivity}
+        onClose={() => setSyncingActivity(null)}
+        onConfirm={handleSyncRoster}
+        title="Sync Activity Roster"
+        message={`Create dues for active students who are not yet assigned to "${syncingActivity?.name}"? Existing dues are never changed.`}
+        confirmText="Sync roster"
       />
 
       {/* Delete Confirmation */}

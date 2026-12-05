@@ -1,35 +1,69 @@
-# Keep-Alive: pings the deployed app on a free GitHub Actions cron so the
-# Vercel / Netlify project stays awake. Supabase Free pauses projects after
-# ~7 days of inactivity, so this prevents the hosting layer from going idle
-# and preserved a warm connection path to the database.
+# Keep-Alive: pings the Supabase REST endpoint on a free GitHub Actions cron
+# so the project does not go idle. Supabase Free projects can pause after
+# roughly 7 days without activity.
 #
 # NOTE: This is an OPTIONAL free-activity guard. It does NOT create database
 # backups, and it does NOT replace Point-in-Time Recovery (PITR). See the
 # README "Backup & Restore" section for the manual JSON export/restore flow.
+#
+# Required repository secrets:
+#   SUPABASE_URL       - https://<project-ref>.supabase.co
+#   SUPABASE_ANON_KEY  - the public anon key (never the service-role key)
 
 name: Keep-Alive
 
 on:
   schedule:
-    # Every 5 minutes — more than frequent enough to keep the project warm.
-    - cron: '59 3 * * *'
+    # GitHub Actions supports a minimum interval of 5 minutes. Scheduled runs
+    # can be delayed during peak load, so this is a best-effort activity ping,
+    # not a guaranteed heartbeat.
+    - cron: '*/5 * * * *'
   workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
       - name: Ping the Supabase REST endpoint
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          # Calls the Supabase REST endpoint with the anon key from GitHub
-          # secrets. The anon key may read the payments table, so this
-          # returns 200 (an empty array when no rows match).
-          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
-            -H "apikey: ***" \
-            -H "Authorization: Bearer ***" \
-            -H "Content-Type: application/json" \
-            "${{ secrets.SUPABASE_URL }}/rest/v1/payments?select=1&limit=1")
-          if [ -z "$HTTP_CODE" ] || [ "$HTTP_CODE" -ge 500 ] 2>/dev/null; then
-            echo "Supabase returned a server error (HTTP $HTTP_CODE)" >&2
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "::error::SUPABASE_URL and SUPABASE_ANON_KEY repository secrets must be set."
             exit 1
           fi
+
+          BASE_URL="${SUPABASE_URL%/}"
+          BODY_FILE="$(mktemp)"
+
+          # The anon key is safe for the browser but must never be the
+          # service-role key. RLS restricts what this request can read.
+          HTTP_CODE=$(curl -sS --max-time 30 -o "$BODY_FILE" -w "%{http_code}" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            -H "Content-Type: application/json" \
+            "${BASE_URL}/rest/v1/payments?select=id&limit=1" || echo "000")
+
+          echo "Supabase REST response: HTTP ${HTTP_CODE}"
+
+          case "$HTTP_CODE" in
+            2??|3??)
+              echo "Keep-alive ping succeeded."
+              ;;
+            *)
+              echo "::error::Supabase REST ping failed with HTTP ${HTTP_CODE}."
+              # Print at most 500 bytes to avoid dumping sensitive data.
+              head -c 500 "$BODY_FILE" || true
+              exit 1
+              ;;
+          esac

@@ -72,6 +72,9 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    // Never ship production source maps by default. They expose original
+    // source code and can leak internal implementation details. Enable only
+    // in an explicitly approved local debug build.
+    sourcemap: false,
   },
 })

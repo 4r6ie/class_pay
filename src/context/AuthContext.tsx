@@ -16,6 +16,8 @@ interface AuthContextType {
     currentPassword: string,
     newPassword: string
   ) => Promise<{ error: Error | null }>;
+  /** Used by the password-recovery page (requires a valid recovery session). */
+  updatePassword: (newPassword: string) => Promise<{ error: Error | null }>;
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -100,6 +102,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return authService.changePassword(user.email, currentPassword, newPassword);
   };
 
+  const updatePassword = async (newPassword: string) => {
+    return authService.updatePassword(newPassword);
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -112,6 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         resetPassword,
         updateProfile,
         changePassword,
+        updatePassword,
       }}
     >
       {children}

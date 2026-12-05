@@ -9,7 +9,7 @@ import { Button } from '../components/ui/Button';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { calculateDueStatus, getActivePayments } from '../utils/payments';
 import { Download, Loader2, FileText, Users, DollarSign, Filter, AlertCircle, Upload, CheckCircle } from 'lucide-react';
-import { parseISO, startOfDay, endOfDay, format } from 'date-fns';
+import { format } from 'date-fns';
 import { BackupRestoreModal } from '../components/BackupRestoreModal';
 import type { ImportResult } from '@/services/backup';
 
@@ -41,12 +41,12 @@ export function ReportsPage() {
   const loadReport = useCallback(() => {
     if (!dateRange.from || !dateRange.to) return;
 
-    const fromDate = startOfDay(parseISO(dateRange.from)).toISOString();
-    const toDate = endOfDay(parseISO(dateRange.to)).toISOString();
-
+    // Pass date-only values (YYYY-MM-DD). The reports service normalizes both
+    // date-only and full ISO timestamps, so the filter stays inclusive without
+    // ever producing an invalid value like "2026-01-01T00:00:00.000ZT00:00:00".
     void fetchReportData({
-      dateFrom: fromDate,
-      dateTo: toDate,
+      dateFrom: dateRange.from,
+      dateTo: dateRange.to,
       activityId,
       studentId,
       paymentStatus,

@@ -260,11 +260,18 @@ export function BackupRestoreModal({ open, onImportComplete }: BackupRestoreModa
               )}
 
               {/* Confirm */}
+              {(hasConflicts || warnings.length > 0) && (
+                <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                  Resolve the conflicts/warnings above before restoring. The restore
+                  writes rows in dependency order with a best-effort rollback, but it
+                  is not an atomic database transaction.
+                </p>
+              )}
               <Button
                 variant="primary"
                 onClick={handleConfirmImport}
                 loading={importing}
-                disabled={importing}
+                disabled={importing || hasConflicts || warnings.length > 0}
               >
                 <CheckCircle className="h-4 w-4 mr-2" />
                 {importing ? 'Restoring...' : 'Restore backup'}

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -57,6 +58,24 @@ export function RecordPaymentModal({
       ...initialData,
     },
   });
+
+  const { reset } = createForm;
+
+  // The modal stays mounted while closed. Reset it every time it opens so a
+  // previous draft does not leak into the next payment, and apply any
+  // initialData passed by the parent (e.g. a pre-selected student due).
+  useEffect(() => {
+    if (!isOpen) return;
+    reset({
+      student_due_id: '',
+      amount: '',
+      payment_method: 'cash',
+      reference_number: '',
+      notes: '',
+      payment_date: getTodayDateInputValue(),
+      ...initialData,
+    });
+  }, [isOpen, initialData, reset]);
 
   const handleSave = async (data: PaymentForm) => {
     // The validation ensures amount > 0. Pass the raw amount string to onSave

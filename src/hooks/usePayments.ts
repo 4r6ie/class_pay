@@ -20,6 +20,26 @@ export function usePayments() {
   const channelRef = useRef<{ unsubscribe: () => void } | null>(null);
 
   useEffect(() => {
+    // Realtime payload rows contain only the raw `payments` columns, without
+    // the joined student/activity relations. Re-fetch the full row so the UI
+    // never replaces a good record with one whose relations are undefined.
+    const refreshPayment = async (id: string) => {
+      const { data, error: fetchError } = await paymentsService.getPayment(id);
+      if (fetchError || !data) return;
+
+      setPayments((prev) => {
+        const exists = prev.some((payment) => payment.id === data.id);
+        return exists
+          ? prev.map((payment) => (payment.id === data.id ? data : payment))
+          : [data, ...prev];
+      });
+    };
+
+    const refreshFromPayload = (payload: { new?: unknown }) => {
+      const row = payload.new as { id?: string } | null;
+      if (row?.id) void refreshPayment(row.id);
+    };
+
     const channel = supabase
       .channel('payments-table')
       .on(
@@ -29,10 +49,7 @@ export function usePayments() {
           schema: 'public',
           table: 'payments',
         },
-        (payload) => {
-          const newPayment = payload.new as PaymentWithRelations;
-          setPayments((prev) => [newPayment, ...prev.filter((p) => p.id !== newPayment.id)]);
-        }
+        refreshFromPayload
       )
       .on(
         'postgres_changes',
@@ -41,10 +58,7 @@ export function usePayments() {
           schema: 'public',
           table: 'payments',
         },
-        (payload) => {
-          const updatedPayment = payload.new as PaymentWithRelations;
-          setPayments((prev) => prev.map((p) => (p.id === updatedPayment.id ? updatedPayment : p)));
-        }
+        refreshFromPayload
       )
       .on(
         'postgres_changes',

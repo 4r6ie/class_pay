@@ -65,6 +65,8 @@ export interface BackupPreview {
   intraPayloadIssues: BackupIssue[];
 }
 
+const BACKUP_PAGE_SIZE = 1000;
+
 /**
  * Backup / restore service.
  *
@@ -75,18 +77,54 @@ export interface BackupPreview {
  *  3. DB conflict detection (backup ids that already exist in the DB).
  *  4. Preview shown to the user BEFORE confirmation.
  *  5. Confirmation required before any write.
- *  6. Writes applied in dependency order with a rollback so a failed step
- *     cannot leave the database in a partial or inconsistent state.
+ *  6. Writes applied in dependency order with a best-effort rollback so a
+ *     failed step normally does not leave the database in a partial state.
+ *
+ * IMPORTANT: a Supabase browser client cannot wrap multiple REST requests in a
+ * real PostgreSQL transaction. The rollback below is compensation, not a
+ * guarantee. See docs/atomic-restore-proposal.md for the RPC/migration proposal
+ * that would make restore truly atomic (NOT APPLIED).
  */
 export class BackupService {
+  /**
+   * Reads every row from a table, paging with `.range()` so PostgREST's
+   * per-request limit never truncates an export or conflict check.
+   */
+  private async fetchAllRows<T>(
+    table: string,
+    columns = '*'
+  ): Promise<{ data: T[]; error: { message: string } | null }> {
+    const rows: T[] = [];
+
+    // Safety bound: 1,000 pages (1,000,000 rows).
+    for (let page = 0; page < 1000; page++) {
+      const { data, error } = await supabase
+        .from(table)
+        .select(columns)
+        .order('id', { ascending: true })
+        .range(page * BACKUP_PAGE_SIZE, (page + 1) * BACKUP_PAGE_SIZE - 1);
+
+      if (error) {
+        return { data: rows, error: { message: this.describeDbError(error) } };
+      }
+
+      const pageRows = (data || []) as T[];
+      rows.push(...pageRows);
+
+      if (pageRows.length < BACKUP_PAGE_SIZE) break;
+    }
+
+    return { data: rows, error: null };
+  }
+
   async exportAll() {
     const [studentsResult, activitiesResult, duesResult, paymentsResult, reversalsResult] =
       await Promise.all([
-        supabase.from('students').select('*'),
-        supabase.from('collection_activities').select('*'),
-        supabase.from('student_dues').select('*'),
-        supabase.from('payments').select('*'),
-        supabase.from('payment_reversals').select('*'),
+        this.fetchAllRows<Student>('students'),
+        this.fetchAllRows<CollectionActivity>('collection_activities'),
+        this.fetchAllRows<StudentDue>('student_dues'),
+        this.fetchAllRows<Payment>('payments'),
+        this.fetchAllRows<PaymentReversal>('payment_reversals'),
       ]);
 
     const error =
@@ -104,11 +142,11 @@ export class BackupService {
     const data: BackupData = {
       exported_at: new Date().toISOString(),
       version: '1.0',
-      students: (studentsResult.data || []) as Student[],
-      activities: (activitiesResult.data || []) as CollectionActivity[],
-      student_dues: (duesResult.data || []) as StudentDue[],
-      payments: (paymentsResult.data || []) as Payment[],
-      reversals: (reversalsResult.data || []) as PaymentReversal[],
+      students: studentsResult.data,
+      activities: activitiesResult.data,
+      student_dues: duesResult.data,
+      payments: paymentsResult.data,
+      reversals: reversalsResult.data,
     };
 
     return { data, error: null };
@@ -146,9 +184,14 @@ export class BackupService {
       const step = steps[i];
       const result = await step.run();
       if (result.error) {
-        // Roll back every already-applied step so the import is atomic.
-        await this.rollback(snapshot, steps, i);
-        return { success: false, error: this.describeDbError(result.error), counts: null };
+        // Compensate every applied step (best effort; not a DB transaction).
+        const rollbackIssues = await this.rollback(snapshot, steps, i);
+        return {
+          success: false,
+          error: this.describeDbError(result.error),
+          counts: null,
+          issues: rollbackIssues.length > 0 ? rollbackIssues : undefined,
+        };
       }
     }
 
@@ -319,9 +362,18 @@ export class BackupService {
       { name: 'payment_reversals', ids: data.reversals?.map((r) => r.id).filter(Boolean) as string[] },
     ];
     for (const table of tables) {
-      const { data: existingData, error } = await supabase.from(table.name).select('id');
+      const { data: existingData, error } = await this.fetchAllRows<{ id: string }>(
+        table.name,
+        'id'
+      );
       if (error) {
-        conflicts.push({ collection: table.name, conflictCount: 0, existingIds: [], incomingIds: table.ids, error: error.message });
+        conflicts.push({
+          collection: table.name,
+          conflictCount: 0,
+          existingIds: [],
+          incomingIds: table.ids,
+          error: this.describeDbError(error),
+        });
         continue;
       }
       const existingIds = new Set<string>();
@@ -363,26 +415,73 @@ export class BackupService {
         snapshot[entry.table] = [];
         continue;
       }
-      const { data: rows, error } = await supabase.from(entry.table).select('*').in('id', entry.ids);
-      snapshot[entry.table] = error ? [] : (rows ?? []);
+      const rows: Record<string, unknown>[] = [];
+      // Chunk the id list so a large backup does not exceed the request limit.
+      for (let i = 0; i < entry.ids.length; i += BACKUP_PAGE_SIZE) {
+        const chunk = entry.ids.slice(i, i + BACKUP_PAGE_SIZE);
+        const { data: batch, error } = await supabase
+          .from(entry.table)
+          .select('*')
+          .in('id', chunk);
+        if (!error && batch) {
+          rows.push(...(batch as unknown as Record<string, unknown>[]));
+        }
+      }
+      snapshot[entry.table] = rows;
     }
     return snapshot;
   }
 
-  /** Roll back touched tables to their pre-import state on failure. */
-  private async rollback(snapshot: BackupSnapshot, steps: ImportStep[], failedIndex: number) {
-    const touched = steps.slice(0, failedIndex + 1).map((s) => s.table);
+  /**
+   * Best-effort compensation for a failed import.
+   *
+   * Deletes the rows inserted/updated by every applied step (in reverse
+   * dependency order), then re-upserts any pre-import snapshot rows. Because
+   * the service aborts before writing when conflicts exist, the snapshot is
+   * normally empty and the critical action is deleting the imported rows.
+   */
+  private async rollback(
+    snapshot: BackupSnapshot,
+    steps: ImportStep[],
+    failedIndex: number
+  ): Promise<BackupIssue[]> {
+    const issues: BackupIssue[] = [];
+    const touched = steps.slice(0, failedIndex + 1);
+
     for (let i = touched.length - 1; i >= 0; i--) {
-      const table = touched[i];
-      const before = snapshot[table] ?? [];
-      if (before.length === 0) continue;
-      for (const row of before) {
-        if (!isNonEmptyString(row.id)) continue;
-        await supabase.from(table).delete().eq('id', row.id);
-        // @ts-expect-error onConflict is a valid Supabase v2 query builder method
-        await supabase.from(table).insert(row).onConflict('id');
+      const step = touched[i];
+
+      if (step.ids.length > 0) {
+        const { error: deleteError } = await supabase
+          .from(step.table)
+          .delete()
+          .in('id', step.ids);
+        if (deleteError) {
+          issues.push({
+            severity: 'error',
+            category: step.table,
+            message: `Rollback could not delete imported rows from ${step.table}: ${this.describeDbError(deleteError)}`,
+          });
+          continue;
+        }
+      }
+
+      const before = snapshot[step.table] ?? [];
+      if (before.length > 0) {
+        const { error: restoreError } = await supabase
+          .from(step.table)
+          .upsert(before, { onConflict: 'id' });
+        if (restoreError) {
+          issues.push({
+            severity: 'error',
+            category: step.table,
+            message: `Rollback could not restore pre-import rows in ${step.table}: ${this.describeDbError(restoreError)}`,
+          });
+        }
       }
     }
+
+    return issues;
   }
 }
 

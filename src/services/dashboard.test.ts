@@ -265,8 +265,45 @@ describe('DashboardService', () => {
     expect(stats.partially_paid_students).toBe(1);
   });
 
+  it('excludes dues from archived activities from financial totals', async () => {
+    // s-1 has an active due (a-1) and a due on an archived activity (a-2).
+    mockResponse('v_due_balances', [
+      {
+        student_id: 's-1',
+        activity_id: 'a-1',
+        balance: 4000,
+        amount_due: 10000,
+        total_paid: 6000,
+        payment_status: 'partial',
+      },
+      {
+        student_id: 's-1',
+        activity_id: 'a-archived',
+        balance: 7000,
+        amount_due: 7000,
+        total_paid: 0,
+        payment_status: 'unpaid',
+      },
+    ]);
+    mockResponse('students', activeStudents(1));
+    mockResponse('collection_activities', activeActivities(1)); // only a-1 is active
+    mockResponse('v_activity_progress', []);
+    mockResponse('payments', []);
+    mockResponse('payments', []);
+
+    const result = await dashboardService.getDashboardStats({});
+    const stats = result.data as DashboardStats;
+
+    expect(result.error).toBeNull();
+    expect(stats.total_amount_due).toBe(10000);
+    expect(stats.total_amount_collected).toBe(6000);
+    expect(stats.total_remaining_balance).toBe(4000);
+    expect(stats.partially_paid_students).toBe(1);
+    expect(stats.unpaid_students).toBe(0);
+  });
+
   it('returns an error when a view query fails', async () => {
-    mockResponse('v_student_totals', [], new Error('view unavailable'));
+    mockResponse('v_due_balances', [], new Error('view unavailable'));
 
     const result = await dashboardService.getDashboardStats({});
 

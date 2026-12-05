@@ -6,7 +6,7 @@ import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { Modal, ConfirmDialog } from '../components/ui/Modal';
-import { formatCurrency, parseCurrency, getStatusLabel, getTodayDateInputValue } from '../utils/formatters';
+import { formatCurrency, parseCurrency, getStatusLabel } from '../utils/formatters';
 import { calculateDueStatus, getActivePayments, sumPayments } from '../utils/payments';
 import { Plus, Edit, Eye, Loader2, ArrowLeft, RefreshCw, Filter, AlertCircle, Printer } from 'lucide-react';
 import { useForm } from 'react-hook-form';
@@ -29,17 +29,6 @@ const paymentSchema = z.object({
 });
 
 type PaymentForm = z.infer<typeof paymentSchema>;
-
-function emptyPaymentForm(): PaymentForm {
-  return {
-    student_due_id: '',
-    amount: '',
-    payment_method: 'cash',
-    reference_number: '',
-    notes: '',
-    payment_date: getTodayDateInputValue(),
-  };
-}
 
 export function PaymentsPage() {
   const { user } = useAuth();
@@ -69,11 +58,9 @@ export function PaymentsPage() {
     amount: number;
     form: PaymentForm;
   } | null>(null);
-
-  const createForm = useForm<PaymentForm>({
-    resolver: zodResolver(paymentSchema),
-    defaultValues: emptyPaymentForm(),
-  });
+  const [paymentInitialData, setPaymentInitialData] = useState<
+    Partial<PaymentForm> | undefined
+  >(undefined);
 
   const editForm = useForm<PaymentForm>({
     resolver: zodResolver(paymentSchema),
@@ -147,7 +134,7 @@ export function PaymentsPage() {
       });
 
       if (recordError) throw recordError;
-      createForm.reset(emptyPaymentForm());
+      setPaymentInitialData(undefined);
       setCreatingPayment(false);
       await fetchPayments();
     } catch (err) {
@@ -175,7 +162,7 @@ export function PaymentsPage() {
       if (recordError) throw recordError;
 
       setOverpaymentConfirm(null);
-      createForm.reset(emptyPaymentForm());
+      setPaymentInitialData(undefined);
       setCreatingPayment(false);
       showToast('Payment recorded (overpayment)', 'success');
       await fetchPayments();
@@ -299,7 +286,7 @@ export function PaymentsPage() {
           <h1 className="text-2xl font-bold text-gray-900">Payments</h1>
           <p className="text-gray-500">Record and manage payments made outside the system</p>
         </div>
-        <Button onClick={() => { setFormError(null); setCreatingPayment(true); }}>
+        <Button onClick={() => { setFormError(null); setPaymentInitialData(undefined); setCreatingPayment(true); }}>
           <Plus className="h-4 w-4 mr-2" />
           Record Payment
         </Button>
@@ -411,8 +398,7 @@ export function PaymentsPage() {
                                 size="sm"
                                 onClick={() => {
                                   setFormError(null);
-                                  createForm.reset({
-                                    ...emptyPaymentForm(),
+                                  setPaymentInitialData({
                                     student_due_id: due.id,
                                     amount: formatCurrency(status.remaining_balance),
                                   });
@@ -587,9 +573,10 @@ export function PaymentsPage() {
       {/* Record Payment Modal */}
       <RecordPaymentModal
         isOpen={creatingPayment}
-        onClose={() => { createForm.reset(emptyPaymentForm()); setFormError(null); setCreatingPayment(false); }}
+        onClose={() => { setPaymentInitialData(undefined); setFormError(null); setCreatingPayment(false); }}
         onSave={handleCreate}
         payableStudentDues={payableStudentDues}
+        initialData={paymentInitialData}
       />
 
       {/* Edit Payment Modal */}
@@ -767,6 +754,9 @@ export function PaymentsPage() {
             {/* Printable receipt (hidden on screen, shown on print) */}
             <PaymentReceipt
               payment={viewingPayment}
+              payments={payments.filter(
+                (payment) => payment.student_due_id === viewingPayment.student_due_id
+              )}
               applicationName="ClassPay"
             />
           </div>

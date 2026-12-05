@@ -53,14 +53,14 @@ Before implementing any new feature, evaluate whether it changes ClassPay into a
 | Area | State |
 |---|---|
 | Build | Passing locally (`npm run build`, Dec 5 2026) |
-| Tests | 97 passing across 11 files (`npm test`, Dec 5 2026) |
+| Tests | 101 passing across 11 files (`npm test`, Dec 5 2026) |
 | Lint | Clean locally (`npm run lint`, Dec 5 2026) |
 | Supabase RLS | RLS present in the schema; remote ledger and policy state unverified (10 files: 7 historical, 3 proposal-only; DB-001–DB-006 remain open) |
-| Secrets | No secret values in tracked application source as of this review; a local `.env` exists but is untracked, and tracked `supabase/.temp/*` metadata still needs a separate hygiene cleanup |
+| Secrets | No secret values in tracked application source as of this review; a local `.env` exists but is untracked. `supabase/.temp/*` CLI metadata is now ignored and untracked (local files preserved). |
 | CI | `.github/workflows/ci.yml` added for lint/test/build plus an informational dependency audit; it has not yet run on GitHub and holds no production credentials |
-| Deployment | Vercel/Netlify configuration present; keep-alive workflow exists but is currently non-functional (SEC-001) |
+| Deployment | Vercel `vercel.json` now uses a filesystem handler before the SPA fallback; the keep-alive workflow reads secrets and fails on non-2xx/3xx responses |
 
-Headline: the local app checks pass, but the migration files carry known blockers (DB-001–DB-006) and **no remote schema change has been applied in this phase**. Any control that requires server execution (rate limiting, CAPTCHA verification, session cookie flags, HTTPS termination) is enforced outside this repository and is listed as a prerequisite in the sections that follow. `.github/workflows/keepalive.yml` is not a working keep-alive as committed; see the Deployment section.
+Headline: the local app checks pass, but the migration files carry known blockers (DB-001–DB-006) and **no remote schema change has been applied in this phase**. Any control that requires server execution (rate limiting, CAPTCHA verification, session cookie flags, HTTPS termination) is enforced outside this repository and is listed as a prerequisite in the sections that follow.
 
 ## Features
 
@@ -266,7 +266,7 @@ Repository-artifact note: this README describes the files and controls in the re
 | # | Control | Status | Enforcement |
 |---|---|---|---|
 | 1 | Hide API keys | Implemented | `.env` is Git-ignored; only the `.env.example` / `.env.seed.example` templates are tracked. Only the public anon key is shipped to the browser. |
-| 2 | Purge Git secrets | Action required | No secret values are present in tracked application files as of this review, but a local `.env` exists (untracked) and `supabase/.temp/*` metadata is currently tracked. Removing the tracked metadata and rotating any real credentials require a separate hygiene change. |
+| 2 | Purge Git secrets | In progress | No secret values are present in tracked application files as of this review. `supabase/.temp/*` CLI metadata has been removed from the Git index in this working tree (local files preserved, covered by `.gitignore`); it still needs to be committed. A local `.env` exists and remains untracked. Rotate any real credentials separately if they were ever exposed. |
 | 3 | Use public DB key | Implemented | The frontend reads only `VITE_SUPABASE_ANON_KEY`; the service-role key is used only by server-side seed/export/verification scripts. |
 | 4 | Enable RLS | Partial (unverified) | The schema enables RLS on all 7 tables. Remote policy state is unverified; DB-003 (profiles SELECT) and DB-004 (leftover authenticated read policies) remain open. |
 | 5 | Encrypt sensitive data | Implemented | `pgcrypto` enabled in `0004`; use it for symmetric encryption of sensitive columns. |
@@ -277,7 +277,7 @@ Repository-artifact note: this README describes the files and controls in the re
 | 10 | Validate all input | Implemented | Zod schemas + PostgreSQL `CHECK` constraints. |
 | 11 | Escape user content | Implemented | React default escaping; CSV exports guard against formula injection. |
 | 12 | Restrict file uploads | N/A | No upload widget exists. If added, enforce extensions, MIME types, and size limits. |
-| 13 | Trim API responses | Partial | `.limit()` is used for list display only; do not derive dues status from a limited window (FE-002). |
+| 13 | Trim API responses | Implemented | Payment history and backup/conflict reads paginate with `.range()` where completeness matters; small display-only lists keep limits. |
 | 14 | Add security headers | Partial | `docker/nginx.conf` sends CSP, HSTS, Permissions-Policy, X-Frame-Options, and nosniff. Vercel/Netlify still need equivalent headers at the host. |
 | 15 | Force HTTPS | Configured (host-dependent) | HSTS is set in `docker/nginx.conf` and `src/lib/security-headers.ts`; it is only honored over HTTPS, so TLS must terminate at the host/proxy. |
 | 16 | Scan dependencies | Implemented (report only) | `npm audit` reports 11 vulnerabilities: 8 moderate, 2 high, 1 critical. Production-only: 2 high (react-router/react-router-dom). No dependency changes were made; upgrades require a separate reviewed change. |
@@ -372,7 +372,7 @@ workflow was added in this phase but has not yet run on GitHub.
 2. Import the project.
 3. Add the environment variables below (Settings → Environment Variables / Build & deploy → Environment).
 4. Build command: `npm run build`; output directory: `dist`.
-5. The repository ships `vercel.json` (Vercel) and `netlify.toml` (Netlify) with an SPA fallback. **Known issue (SEC-003):** `vercel.json` uses a legacy catch-all route without a filesystem handler, so it may rewrite `/assets/*` to `index.html`. Verify asset loading after deploy, or replace it with a filesystem-aware rewrite before relying on it.
+5. The repository ships `vercel.json` (Vercel) and `netlify.toml` (Netlify) with an SPA fallback. `vercel.json` now includes `{ "handle": "filesystem" }` before the catch-all route, so existing files under `dist/assets/` are served directly instead of being rewritten to `index.html`. Verify asset loading after deploy.
 
 | Variable | Location | Purpose |
 |---|---|---|
@@ -483,15 +483,15 @@ Never pass `SUPABASE_SERVICE_ROLE_KEY` or any server-side secret to the Docker b
 
 ### Keep-alive (optional, free)
 
-A GitHub Actions cron workflow is intended to keep the hosting project awake so
-the Free tier does not pause. See `.github/workflows/keepalive.yml`.
+A GitHub Actions cron workflow pings the Supabase REST endpoint every five
+minutes so the hosting project does not go idle. See
+`.github/workflows/keepalive.yml`.
 
-**Known issue (SEC-001):** as committed, the workflow sends literal `***`
-values instead of reading a Supabase key from repository secrets, and it treats
-HTTP 401 as success. It also runs daily (`59 3 * * *`) while its comment says
-every five minutes. Do not rely on this workflow until those headers and the
-success check are corrected; a green run does not currently prove the project
-was reached.
+The workflow requires two repository secrets: `SUPABASE_URL` and
+`SUPABASE_ANON_KEY` (never the service-role key). It fails when either secret is
+missing and treats any response outside 2xx/3xx as a failure, so a green run now
+means the endpoint was actually reached. GitHub can delay scheduled runs, so
+this is a best-effort heartbeat rather than a guaranteed uptime monitor.
 
 **60-day workflow-disable caveat** — GitHub may disable a workflow run (and the
 workflow itself) after ~60 days of no activity. If the keep-alive workflow is
@@ -521,7 +521,7 @@ not create database backups and does not replace Point-in-Time Recovery (PITR).
 - [ ] Configure custom SMTP for authentication emails.
 - [ ] Set session cookie flags (`Secure`, `SameSite=Lax`, `HttpOnly`) in Supabase `Authentication → Settings → Cookie Configuration` (out-of-repo action).
 - [ ] Apply the security headers from `src/lib/security-headers.ts` at the reverse proxy/host (out-of-repo action; the Docker image already does this via nginx).
-- [ ] Remove tracked `supabase/.temp/*` metadata from the Git index in a separate hygiene change.
+- [x] Remove tracked `supabase/.temp/*` metadata from the Git index (done in this working tree; commit pending, local files preserved and Git-ignored).
 - [x] Never expose the service-role key in the frontend.
 
 ## Project Structure
@@ -587,18 +587,18 @@ classpay/
 
 ## Testing
 
-Covers configuration validation, currency/date formatting, and centralized payment calculations (97 tests across 11 files):
+Covers configuration validation, currency/date formatting, and centralized payment calculations (101 tests across 11 files):
 
 - **Payments** — reversed payments, unpaid/partial/paid/exempt statuses, overpayment handling, multiple partial payments, duplicate-submit prevention, receipt generation, and financial calculations.
 - **Activities** — activity service (create/update/archive/delete), dues assignment, exemptions, roster sync.
-- **Dashboard** — dashboard service using DB views; archived-student exclusion; date-range filtering.
-- **Reports** — report filters, payment-status filtering, summary report consistency.
-- **Backup** - structural validation, intra-payload issues, conflict detection, and best-effort (not atomic) import with partial rollback.
+- **Dashboard** — dashboard service using scoped `v_due_balances`; archived-student and archived-activity exclusion; date-range filtering.
+- **Reports** — report filters including date-only and full ISO inputs, payment-status filtering, summary report consistency.
+- **Backup** — structural validation, intra-payload issues, paginated conflict detection, best-effort (not atomic) import with rollback that deletes imported rows and restores snapshots via `upsert`.
 - **Formatters** — date/date/time/currency/id utilities, status colors/labels, debounce, title case.
 - **Students** — pagination/filtering, create/update/archive, duplicate-due prevention on bulk import.
 - **Supabase config** — missing production URL/key, placeholder rejection, service-role-key rejection, and non-production fallback behavior.
 
-The test command uses `--no-file-parallelism` for deterministic worker startup on constrained Windows hosts; the suite is the same 97 tests.
+The test command uses `--no-file-parallelism` for deterministic worker startup on constrained Windows hosts; the suite is the same 101 tests.
 
 ```bash
 npm test
@@ -616,7 +616,7 @@ CSV exports escape quotes and newlines and prefix formula-like values to prevent
 
 **Export** — Settings → Data Management → Export All Data produces a JSON data export of `students`, `collection_activities`, `student_dues`, `payments`, and `payment_reversals`. The CLI `scripts/export-data.mjs` uses the same five tables by default and can optionally include `profiles` and `audit_logs` (`--include-profiles`, `--include-audit-logs`) because those contain sensitive account/audit data. The CLI paginates reads, writes a new file with restrictive permissions, refuses to overwrite unless `--force` is used, and refuses to write inside `src/`, `public/`, `dist/`, `node_modules/`, or `.git/`. It requires the service-role key and must never be run against production without separate approval.
 
-**Import** — Settings → Data Management → Import Data. The import validates the file structure, checks intra-payload integrity, detects database conflicts, previews the result, and upserts in dependency order (students → activities → dues → payments → reversals). It does **not** import `profiles` or `audit_logs`, even if those tables are present in the file. It is **not atomic**: on failure it attempts a best-effort rollback, but the rollback is known to be incomplete for rows inserted by the failed import and uses an unsupported upsert form (`SV-002`). Do not treat an import as all-or-nothing until that is fixed and verified in an isolated environment. The import does not restore RLS policies, grants, functions, auth users, or the migration ledger.
+**Import** — Settings → Data Management → Import Data. The import validates the file structure, checks intra-payload integrity, detects database conflicts with paginated reads, previews the result, and upserts in dependency order (students → activities → dues → payments → reversals). It does **not** import `profiles` or `audit_logs`, even if those tables are present in the file. It is **not atomic**: on failure it deletes the rows inserted by the applied steps in reverse dependency order, then re-upserts any captured pre-import snapshot rows with the supported `upsert(..., { onConflict: 'id' })` form. That compensation can still fail (for example on a network error), so do not treat an import as all-or-nothing. The atomic server-side RPC proposal is documented in `docs/atomic-restore-proposal.md` and is **NOT APPLIED**. The import does not restore RLS policies, grants, functions, auth users, or the migration ledger.
 
 **CSV report export** — The Reports page generates CSV exports for all report types. Reversed payments are excluded. CSV files escape quotes, newlines, and prefix formula-like values to prevent spreadsheet injection.
 
@@ -624,15 +624,16 @@ CSV exports escape quotes and newlines and prefix formula-like values to prevent
 
 ## Known Limitations
 
-- Dues are not generated automatically from activities. Service methods exist,
-  but the current Activities UI does not expose a working Sync Roster control
-  (`FE-009`); do not assume it is available.
+- Dues are not generated automatically from activities. The Activities UI now
+  exposes a **Sync roster** action that creates dues for active students who are
+  missing from an activity, and an **Archived** filter with **Restore**. Existing
+  dues are never modified by the sync action.
 - Payment reversal is performed through the `reverse_payment` RPC defined in
   `0006_security_hardening.sql`. The function updates the payment and inserts
   the reversal record in one database transaction, and `0007` revokes EXECUTE
   from PUBLIC/anon. Whether it is deployed remotely is unverified because the
   migration ledger is unverified. Do not bypass it with direct table writes.
-- A JSON export/import is a data export, not a full Supabase project backup. It does not include auth users, RLS policies, grants, functions, triggers, views, storage, or the migration ledger. The import is not atomic and its rollback is incomplete (`SV-002`).
+- A JSON export/import is a data export, not a full Supabase project backup. It does not include auth users, RLS policies, grants, functions, triggers, views, storage, or the migration ledger. The import is still not atomic; its rollback is best-effort compensation, not a database transaction. See `docs/atomic-restore-proposal.md`.
 - The UI does not hide admin-only actions from mayors; database RLS is the
   enforcement layer.
 - Public sign-up is intended to be disabled in Supabase; this repository cannot
@@ -655,12 +656,12 @@ CSV exports escape quotes and newlines and prefix formula-like values to prevent
 
 - **Phase 0 — Build recovery & architecture cleanup** — Complete.
 - **Phase 1 — Database foundation & security** — Migration files exist, but remote application is unverified and DB-001–DB-006 block a fresh `supabase db push`. Do not treat this phase as deployed.
-- **Phase 2 — Students** — Implemented; known edit-form and import gaps remain (`FE-003`).
-- **Phase 3 — Activities and dues** — Implemented; the Activities UI lacks a working sync-roster/restore/exemption surface (`FE-009`).
-- **Phase 4 — Payments** — Implemented; known status-window and receipt-balance issues remain (`FE-002`, `FE-005`).
-- **Phase 5 — Dashboard and reports** — Implemented; report date filtering and archived-activity totals have known bugs (`FE-001`, `FE-006`). JSON export/import exists but the import is not atomic.
-- **Phase 6 — PWA and deployment** — Configuration present; the keep-alive workflow is currently non-functional (`SEC-001`) and the Vercel rewrite needs verification (`SEC-003`).
-- **Phase 7 - Repository hardening** - Local checks verified on Dec 5 2026: lint clean, 97/97 tests passing, production build succeeds. Remote database fixes remain pending ledger reconciliation and the backup/restore gate.
+- **Phase 2 — Students** — Implemented; edit forms now initialize from the selected student (`FE-003` fixed).
+- **Phase 3 — Activities and dues** — Implemented; archived filtering, restore, and sync-roster controls are available (`FE-009` fixed).
+- **Phase 4 — Payments** — Implemented; payment history is fully paginated (`FE-002` fixed), the record modal resets per open (`FE-004` fixed), and receipts use all payments for the due (`FE-005` fixed).
+- **Phase 5 — Dashboard and reports** — Implemented; report date filtering accepts date-only/ISO inputs (`FE-001` fixed) and dashboard totals exclude archived-activity dues (`FE-006` fixed). JSON export/import exists but the import is not atomic.
+- **Phase 6 — PWA and deployment** — Configuration present; the keep-alive workflow now reads secrets and rejects non-success responses (`SEC-001` fixed), the Vercel rewrite is filesystem-aware (`SEC-003` fixed), and production source maps are off by default (`SEC-006` fixed). Verify on the actual host after deploy.
+- **Phase 7 - Repository hardening** - Local checks verified on Dec 5 2026: lint clean, 101/101 tests passing, production build succeeds. Remote database fixes remain pending ledger reconciliation and the backup/restore gate.
 
 ## License
 

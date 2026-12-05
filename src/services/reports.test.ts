@@ -216,6 +216,24 @@ describe('ReportsService', () => {
     expect(result.data!.payments).toEqual([paymentP1, paymentP2]);
   });
 
+  it('accepts full ISO timestamp filters without dropping or corrupting dates', async () => {
+    const filters: ReportFilters = {
+      dateFrom: '2026-02-01T00:00:00.000Z',
+      dateTo: '2026-02-01T23:59:59.999Z',
+    };
+
+    mockResponse('students', [studentA, studentB]);
+    mockResponse('collection_activities', [activitySchool, activityLibrary]);
+    mockResponse('student_dues', [dueA, dueB, dueC]);
+    mockResponse('payments', [paymentP1, paymentP2]);
+
+    const result = await reportsService.getReportData(filters);
+
+    // p1 is dated 2026-02-01; p2 is dated 2026-02-02.
+    expect(result.error).toBeNull();
+    expect(result.data!.payments).toEqual([paymentP1]);
+  });
+
   it('applies activity, student, and date filters', async () => {
     const filters: ReportFilters = {
       dateFrom: '2026-02-01',

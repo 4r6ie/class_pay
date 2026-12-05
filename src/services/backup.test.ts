@@ -3,11 +3,13 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 /**
  * Mock Supabase builder for backup service tests.
  */
-const { supabase, mockResponse, resetMock } = vi.hoisted(() => {
+const { supabase, mockResponse, resetMock, calls } = vi.hoisted(() => {
   const mockResponses = new Map<string, { data: unknown; error: unknown }[]>();
+  const calls: Array<{ table: string; method: string; args: unknown[] }> = [];
 
   function resetMock() {
     mockResponses.clear();
+    calls.length = 0;
   }
 
   function mockResponse(table: string, data: unknown, error: unknown = null) {
@@ -25,28 +27,39 @@ const { supabase, mockResponse, resetMock } = vi.hoisted(() => {
           builder._ops.push('select');
           return builder;
         },
-        insert: () => {
+        insert: (...args: unknown[]) => {
           builder._ops.push('insert');
+          calls.push({ table, method: 'insert', args });
           return builder;
         },
-        update: () => {
+        update: (...args: unknown[]) => {
           builder._ops.push('update');
+          calls.push({ table, method: 'update', args });
           return builder;
         },
-        delete: () => {
+        delete: (...args: unknown[]) => {
           builder._ops.push('delete');
+          calls.push({ table, method: 'delete', args });
           return builder;
         },
-        eq: () => {
+        eq: (...args: unknown[]) => {
           builder._ops.push('eq');
+          calls.push({ table, method: 'eq', args });
           return builder;
         },
-        in: () => {
+        in: (...args: unknown[]) => {
           builder._ops.push('in');
+          calls.push({ table, method: 'in', args });
           return builder;
         },
-        order: () => {
+        order: (...args: unknown[]) => {
           builder._ops.push('order');
+          calls.push({ table, method: 'order', args });
+          return builder;
+        },
+        range: (...args: unknown[]) => {
+          builder._ops.push('range');
+          calls.push({ table, method: 'range', args });
           return builder;
         },
         gte: () => {
@@ -65,12 +78,14 @@ const { supabase, mockResponse, resetMock } = vi.hoisted(() => {
           builder._ops.push('single');
           return builder;
         },
-        upsert: () => {
+        upsert: (...args: unknown[]) => {
           builder._ops.push('upsert');
+          calls.push({ table, method: 'upsert', args });
           return builder;
         },
-        onConflict: () => {
+        onConflict: (...args: unknown[]) => {
           builder._ops.push('onConflict');
+          calls.push({ table, method: 'onConflict', args });
           return builder;
         },
         then: (onfulfilled?: (v: any) => void) => {
@@ -88,7 +103,7 @@ const { supabase, mockResponse, resetMock } = vi.hoisted(() => {
     }),
   };
 
-  return { supabase, mockResponse, resetMock };
+  return { supabase, mockResponse, resetMock, calls };
 });
 
 vi.mock('@/lib/supabase', () => ({
@@ -353,5 +368,55 @@ describe('BackupService importAll', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toContain('payments');
+  });
+
+  it('rolls back applied steps by deleting imported ids and upserting snapshots', async () => {
+    mockResponse('students', []);
+    mockResponse('collection_activities', []);
+    mockResponse('student_dues', []);
+    mockResponse('payments', []);
+    mockResponse('payment_reversals', []);
+
+    mockResponse('students', [makeStudent()]);
+    mockResponse('collection_activities', [makeActivity()]);
+    mockResponse('student_dues', [makeStudentDue()]);
+    mockResponse('payments', [makePayment()]);
+    mockResponse('payment_reversals', [makeReversal()]);
+
+    mockResponse('students', null);
+    mockResponse('collection_activities', null);
+    mockResponse('student_dues', null);
+    mockResponse('payments', null, new Error('upsert failed on payments'));
+
+    const data = makeBackupData();
+    const result = await backupService.importAll(data);
+
+    expect(result.success).toBe(false);
+
+    // Every applied step must be deleted in reverse dependency order.
+    const deletedTables = calls
+      .filter((call) => call.method === 'delete')
+      .map((call) => call.table);
+    expect(deletedTables).toEqual([
+      'payments',
+      'student_dues',
+      'collection_activities',
+      'students',
+    ]);
+
+    // Compensation re-inserts snapshots with upsert(onConflict), never with the
+    // unsupported insert(row).onConflict() chain.
+    const upsertTables = calls
+      .filter((call) => call.method === 'upsert')
+      .map((call) => call.table);
+    // The last four upserts are the rollback snapshots (the earlier ones are
+    // the import's own upserts, which succeeded before payments failed).
+    expect(upsertTables.slice(-4)).toEqual([
+      'payments',
+      'student_dues',
+      'collection_activities',
+      'students',
+    ]);
+    expect(calls.some((call) => call.method === 'insert')).toBe(false);
   });
 });

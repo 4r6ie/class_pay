@@ -1,9 +1,14 @@
-import { formatCurrency, formatDate } from '@/utils/formatters';
+import { buildReceiptHtml } from '@/utils/receipt';
 import type { PaymentWithRelations } from '@/types';
 
 interface PaymentReceiptProps {
   payment: PaymentWithRelations;
   applicationName: string;
+  /**
+   * Every payment recorded against the same student due, including reversed
+   * rows. When omitted the receipt falls back to the single `payment`.
+   */
+  payments?: PaymentWithRelations[];
 }
 
 /**
@@ -17,7 +22,11 @@ interface PaymentReceiptProps {
  * triggers window.print(). The print styles in index.css style the receipt
  * for clean printing.
  */
-export function PaymentReceipt({ payment, applicationName }: PaymentReceiptProps) {
+export function PaymentReceipt({ payment, applicationName, payments }: PaymentReceiptProps) {
+  // Delegate the money math to the shared receipt helper so multiple
+  // installments and reversed payments are handled correctly.
+  const receiptPayments = payments && payments.length > 0 ? payments : [payment];
+
   return (
     <div>
       {/* Screen-only placeholder — the receipt is hidden on screen. */}
@@ -32,96 +41,10 @@ export function PaymentReceipt({ payment, applicationName }: PaymentReceiptProps
         id="receipt-print-area"
         className="print-receipt"
         dangerouslySetInnerHTML={{
-          __html: renderReceiptHtml(payment, applicationName),
+          __html: buildReceiptHtml(receiptPayments, applicationName),
         }}
         style={{ display: 'none' }}
       />
     </div>
   );
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-/**
- * Renders the receipt as an HTML string so the data is safely escaped and
- * the receipt can be printed via window.print().
- */
-function renderReceiptHtml(payment: PaymentWithRelations, applicationName: string): string {
-  const remainingBalance = payment.student_due
-    ? Math.max(0, payment.student_due.amount_due - payment.amount)
-    : 0;
-
-  const studentName = `${payment.student_due?.student?.last_name ?? ''} ${payment.student_due?.student?.first_name ?? ''}`.trim();
-  const studentNumber = payment.student_due?.student?.student_number ?? null;
-  const classification = payment.student_due?.student?.classification ?? 'N/A';
-
-  return `
-    <div class="print-receipt">
-      <h1>${escapeHtml(applicationName)}</h1>
-      <p class="subtitle">Student Payment Receipt</p>
-
-      <div class="field-row">
-        <span class="field-label">Transaction Reference</span>
-        <span class="field-value">#${escapeHtml(payment.id)}</span>
-      </div>
-      ${payment.reference_number ? `
-      <div class="field-row">
-        <span class="field-label">Ref #</span>
-        <span class="field-value">${escapeHtml(payment.reference_number)}</span>
-      </div>` : ''}
-
-      <div class="receipt-details">
-        <div>
-          <p class="field-label">Student</p>
-          <p class="field-value">${escapeHtml(studentName)}</p>
-          ${studentNumber ? `<p class="field-label">Student No: ${escapeHtml(String(studentNumber))}</p>` : ''}
-          <p class="field-label">${escapeHtml(classification)}</p>
-        </div>
-        <div>
-          <p class="field-label">Activity</p>
-          <p class="field-value">${escapeHtml(payment.student_due?.activity?.name ?? 'N/A')}</p>
-        </div>
-      </div>
-
-      <div class="amount-paid">
-        <span class="label">Amount Paid</span>
-        <span class="value">${formatCurrency(payment.amount)}</span>
-      </div>
-
-      <div class="field-row">
-        <span class="field-label">Payment Method</span>
-        <span class="field-value">${escapeHtml(payment.payment_method.replace(/_/g, ' '))}</span>
-      </div>
-
-      <div class="field-row">
-        <span class="field-label">Payment Date</span>
-        <span class="field-value">${formatDate(payment.payment_date)}</span>
-      </div>
-
-      <div class="field-row">
-        <span class="field-label">Recorded By</span>
-        <span class="field-value">${escapeHtml(payment.recorded_by ?? 'N/A')}</span>
-      </div>
-
-      <div class="field-row">
-        <span class="field-label">Remaining Balance</span>
-        <span class="field-value">${formatCurrency(remainingBalance)}</span>
-      </div>
-
-      <div class="footer">
-        <span>${escapeHtml(applicationName)} — Payment Receipt</span>
-        <span>Page 1 of 1</span>
-      </div>
-    </div>
-  `;
-}
-
-/** Simple HTML escape to prevent injection via payment data. */
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
 }

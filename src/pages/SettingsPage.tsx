@@ -293,8 +293,11 @@ export function SettingsPage() {
             <CardContent>
               <div className="space-y-4">
                 <p className="text-sm text-amber-800 bg-amber-50 p-3 rounded-lg">
-                  <strong>Warning:</strong> Importing data may overwrite existing records. 
-                  Always export a backup before importing. This action cannot be easily undone.
+                  <strong>Warning:</strong> Importing data may overwrite existing records.
+                  Always export a backup before importing. The restore applies writes in
+                  dependency order and attempts a best-effort rollback on failure, but it
+                  is not a database transaction. A hard failure can leave partial data;
+                  verify the result before continuing.
                 </p>
                 <Input
                   label="Select Backup File (JSON)"
@@ -318,7 +321,7 @@ export function SettingsPage() {
                 onClose={() => setConfirmingImport(false)}
                 onConfirm={handleImport}
                 title="Import Data"
-                message="This will import data from the selected backup file and may overwrite existing records. The imported data will be merged with current data. Are you sure you want to proceed?"
+                message="This imports data from the selected backup file and may overwrite existing records. The restore is not a database transaction: if a step fails, a best-effort rollback runs but partial data may remain. Export a backup first and verify afterwards. Continue?"
                 confirmText="Import and overwrite"
                 variant="destructive"
               />
@@ -338,23 +341,35 @@ export function SettingsPage() {
                 </div>
                 <div className="p-4 bg-gray-50 rounded-lg">
                   <p className="text-gray-500">Row Level Security</p>
-                  <p className="font-mono font-medium text-green-600">Enabled</p>
+                  <p className="font-mono font-medium text-green-600">
+                    Configured in migrations
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Verify the live policies in the Supabase dashboard.
+                  </p>
                 </div>
                 <div className="p-4 bg-gray-50 rounded-lg">
                   <p className="text-gray-500">Backup Strategy</p>
-                  <p className="font-mono font-medium">Automated daily (Supabase) + Manual export</p>
+                  <p className="font-mono font-medium">Manual JSON export</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Automated backups/PITR depend on your Supabase plan.
+                  </p>
                 </div>
                 <div className="p-4 bg-gray-50 rounded-lg">
                   <p className="text-gray-500">Timezone</p>
                   <p className="font-mono font-medium">Asia/Manila</p>
                 </div>
               </div>
-              <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                <h4 className="font-medium text-blue-900 mb-2">Supabase Automated Backups</h4>
-                <p className="text-sm text-blue-800">
-                  Supabase provides automated daily backups with point-in-time recovery. 
-                  Access these in your Supabase Dashboard → Database → Backups.
-                  For production use, enable Point-in-Time Recovery (PITR) for up to 7-day recovery.
+              <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg">
+                <h4 className="font-medium text-amber-900 mb-2">
+                  Backup availability depends on your Supabase plan
+                </h4>
+                <p className="text-sm text-amber-800">
+                  ClassPay cannot verify your Supabase backup configuration from the
+                  browser. Some plans do not include automated backups or
+                  Point-in-Time Recovery (PITR). Check Supabase Dashboard →
+                  Database → Backups for the current project, and keep regular
+                  manual JSON exports regardless of plan.
                 </p>
               </div>
             </CardContent>

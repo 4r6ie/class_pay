@@ -17,6 +17,7 @@ export interface OutstandingBalanceSource {
   balance: number;
   amount_due: number;
   total_paid: number;
+  payment_status?: 'unpaid' | 'partial' | 'paid' | 'exempt';
 }
 
 /**
@@ -26,29 +27,30 @@ export interface OutstandingBalanceSource {
  * archived records, and exemptions are handled consistently across every
  * dashboard metric and report:
  *
- *  - v_student_totals: per-student expected/collected/balance and status counts.
- *                       The `bill_due` column is 0 for exempt dues and only
- *                       active (non-reversed) payments are summed into `total_paid`.
+ *  - v_due_balances: per-due expected/collected/balance and status. Dashboard
+ *                    totals are computed from these rows after restricting them
+ *                    to the active roster AND active activities, so dues that
+ *                    belong to an archived activity never leak into totals.
  *  - v_activity_progress: per-activity aggregates, derived from v_student_totals.
- *  - v_due_balances: per-due balance and status (drives the top-balances chart).
+ *  - v_student_totals: only used indirectly; the dashboard does not sum it
+ *                      because it includes dues from archived activities.
  *
  * These views expose BOTH active and archived records. Dashboard metrics therefore
- * reference only the active roster (is_archived = false on students, is_active =
- * true on activities) so an archived student's dues never leak into dashboard totals.
+ * reference only the active roster (is_archived = false on students) and active,
+ * non-archived activities.
  */
 export class DashboardService {
   async getDashboardStats(filters: DashboardFilters = {}) {
     const { dateFrom, dateTo } = filters;
     const [
-      studentTotalsResult,
+      dueBalancesResult,
       activeStudentsResult,
       activitiesResult,
       activityProgressResult,
       monthlyPaymentsResult,
-      topBalancesResult,
       recentPaymentsResult,
     ] = await Promise.all([
-      supabase.from('v_student_totals').select('*'),
+      supabase.from('v_due_balances').select('*'),
       supabase
         .from('students')
         .select('id, last_name, first_name, middle_name')
@@ -60,17 +62,15 @@ export class DashboardService {
         .eq('is_archived', false),
       supabase.from('v_activity_progress').select('*'),
       this.getMonthlyPaymentTotals({ dateFrom, dateTo }),
-      this.getTopOutstandingBalances(),
       this.getRecentPayments(),
     ]);
 
     const error =
-      studentTotalsResult.error ||
+      dueBalancesResult.error ||
       activeStudentsResult.error ||
       activitiesResult.error ||
       activityProgressResult.error ||
       monthlyPaymentsResult.error ||
-      topBalancesResult.error ||
       recentPaymentsResult.error ||
       null;
 
@@ -90,24 +90,26 @@ export class DashboardService {
     }
     const activeActivityIds = new Set(activeActivitiesMap.keys());
 
-    const studentTotals = (studentTotalsResult.data || [])
-      .filter((entry) => activeStudentIds.has(entry.student_id));
+    const dueBalances = ((dueBalancesResult.data || []) as OutstandingBalanceSource[]).filter(
+      (entry) =>
+        activeStudentIds.has(entry.student_id) && activeActivityIds.has(entry.activity_id)
+    );
     const activityProgress = (activityProgressResult.data || [])
       .filter((entry) => activeActivityIds.has(entry.activity_id));
 
     const monthlyPayments = (monthlyPaymentsResult.data || []) as MonthlyPaymentTotal[];
-    const topBalancesSource = (topBalancesResult.data || []) as OutstandingBalanceSource[];
+    const totals = summarizeDueBalances(dueBalances);
 
     const totalActiveStudents = activeStudentsMap.size;
     const totalCollectionActivities = activeActivitiesMap.size;
 
-    const totalAmountDue = sum(studentTotals.map((entry) => entry.total_due));
-    const totalAmountCollected = sum(studentTotals.map((entry) => entry.total_paid));
-    const totalRemainingBalance = sum(studentTotals.map((entry) => entry.total_balance));
-    const paidStudents = sum(studentTotals.map((entry) => entry.paid_count));
-    const partiallyPaidStudents = sum(studentTotals.map((entry) => entry.partial_count));
-    const unpaidStudents = sum(studentTotals.map((entry) => entry.unpaid_count));
-    const exemptStudents = sum(studentTotals.map((entry) => entry.exempt_count));
+    const totalAmountDue = totals.totalAmountDue;
+    const totalAmountCollected = totals.totalAmountCollected;
+    const totalRemainingBalance = totals.totalRemainingBalance;
+    const paidStudents = totals.paidStudents;
+    const partiallyPaidStudents = totals.partiallyPaidStudents;
+    const unpaidStudents = totals.unpaidStudents;
+    const exemptStudents = totals.exemptStudents;
 
     const activityProgressList = activityProgress.map((entry) => ({
       activity_id: entry.activity_id,
@@ -128,11 +130,8 @@ export class DashboardService {
           : 0),
     }));
 
-    const topOutstandingBalances = topBalancesSource
-      .filter(
-        (entry) =>
-          activeStudentIds.has(entry.student_id) && activeActivityIds.has(entry.activity_id)
-      )
+    const topOutstandingBalances = dueBalances
+      .filter((entry) => entry.balance > 0)
       .sort((a, b) => b.balance - a.balance)
       .slice(0, 10)
       .map((entry) => {
@@ -197,27 +196,6 @@ export class DashboardService {
     return { data: monthly, error: null };
   }
 
-  private async getTopOutstandingBalances() {
-    const { data, error } = await supabase.from('v_due_balances').select('*');
-    if (error) return { data: null, error };
-
-    const top = (data || [])
-      .filter((entry) => entry.balance > 0)
-      .sort((a, b) => b.balance - a.balance)
-      .slice(0, 10);
-
-    return {
-      data: top.map((entry) => ({
-        student_id: entry.student_id,
-        activity_id: entry.activity_id,
-        balance: entry.balance,
-        amount_due: entry.amount_due,
-        total_paid: entry.total_paid,
-      })),
-      error: null,
-    };
-  }
-
   private async getRecentPayments() {
     const { data, error } = await supabase
       .from('payments')
@@ -234,8 +212,49 @@ export class DashboardService {
   }
 }
 
-function sum(values: number[]): number {
-  return values.reduce((acc, value) => acc + value, 0);
+function dueStatus(entry: OutstandingBalanceSource) {
+  if (entry.payment_status) return entry.payment_status;
+  // Fallback for older view definitions that do not expose payment_status.
+  if (entry.balance === 0 && entry.total_paid === 0) return 'exempt';
+  if (entry.total_paid >= entry.amount_due) return 'paid';
+  if (entry.total_paid > 0) return 'partial';
+  return 'unpaid';
+}
+
+/**
+ * Aggregates per-due rows that have already been restricted to the active
+ * roster and active activities. Exempt dues contribute zero expected amount.
+ */
+function summarizeDueBalances(entries: OutstandingBalanceSource[]) {
+  let totalAmountDue = 0;
+  let totalAmountCollected = 0;
+  let totalRemainingBalance = 0;
+  let paidStudents = 0;
+  let partiallyPaidStudents = 0;
+  let unpaidStudents = 0;
+  let exemptStudents = 0;
+
+  for (const entry of entries) {
+    const status = dueStatus(entry);
+    totalAmountDue += status === 'exempt' ? 0 : entry.amount_due;
+    totalAmountCollected += entry.total_paid;
+    totalRemainingBalance += entry.balance;
+
+    if (status === 'paid') paidStudents += 1;
+    else if (status === 'partial') partiallyPaidStudents += 1;
+    else if (status === 'exempt') exemptStudents += 1;
+    else unpaidStudents += 1;
+  }
+
+  return {
+    totalAmountDue,
+    totalAmountCollected,
+    totalRemainingBalance,
+    paidStudents,
+    partiallyPaidStudents,
+    unpaidStudents,
+    exemptStudents,
+  };
 }
 
 function fullName(student: Pick<Student, 'last_name' | 'first_name' | 'middle_name'>): string {

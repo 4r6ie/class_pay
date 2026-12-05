@@ -1,17 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Input, Select, Textarea } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { STUDENT_CLASSIFICATIONS, type Student, type StudentClassification } from '@/types';
+import { toStudentFormData, type StudentFormData } from './student-form-data';
 
-export interface StudentFormData {
-  last_name: string;
-  first_name: string;
-  middle_name: string;
-  student_number: string;
-  classification: StudentClassification;
-  course_year: string;
-  notes: string;
-}
+export type { StudentFormData };
 
 interface StudentFormProps {
   initialValues?: Student;
@@ -81,9 +74,20 @@ export function StudentForm({
   onCancel,
   submitLabel = 'Save',
 }: StudentFormProps) {
-  const [form, setForm] = useState<StudentFormData>(emptyForm);
+  const [form, setForm] = useState<StudentFormData>(() =>
+    initialValues ? toStudentFormData(initialValues) : emptyForm()
+  );
   const [errors, setErrors] = useState<Partial<Record<keyof StudentFormData, string>>>({});
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
+
+  // Re-initialize when the modal switches to a different student. Without this
+  // the edit form stayed blank after the first mount because initialValues was
+  // never copied into state.
+  useEffect(() => {
+    setForm(initialValues ? toStudentFormData(initialValues) : emptyForm());
+    setErrors({});
+    setDuplicateError(null);
+  }, [initialValues]);
 
   const activeStudents = useMemo(() => existingStudents.filter((s) => !s.is_archived), [existingStudents]);
 

@@ -109,6 +109,33 @@ describe('PaymentReceipt', () => {
     expect(html).toContain(formatCurrency(0));
   });
 
+  it('uses all payments for the same due and excludes reversed rows', () => {
+    const first = makePayment({ id: 'p-1', amount: 4000 });
+    const second = makePayment({ id: 'p-2', amount: 3000 });
+    const reversed = makePayment({
+      id: 'p-3',
+      amount: 2000,
+      is_reversed: true,
+      reversal_reason: 'Duplicate',
+    });
+
+    const { container } = render(
+      <PaymentReceipt
+        payment={second}
+        payments={[first, second, reversed]}
+        applicationName="ClassPay"
+      />
+    );
+    const html = container.querySelector('#receipt-print-area')?.innerHTML ?? '';
+
+    // Total paid is 7000 (not just the 3000 in the viewed payment), leaving
+    // 3000 of the 10000 due. The reversed 2000 is excluded entirely.
+    expect(html).toContain(formatCurrency(7000));
+    expect(html).toContain(formatCurrency(3000));
+    expect(html).not.toContain(formatCurrency(9000));
+    expect(html).toContain('1 reversed payment');
+  });
+
   it('shows N/A when recorded_by is missing', () => {
     const html = receiptHtml(makePayment({ id: 'p-1', amount: 1000 }));
 

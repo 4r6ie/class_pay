@@ -133,12 +133,16 @@ export class ReportsService {
     }
 
     if (dateFrom) {
-      const fromTime = new Date(`${dateFrom}T00:00:00`).getTime();
-      payments = payments.filter((payment) => paymentTime(payment.payment_date) >= fromTime);
+      const fromDate = normalizeDateOnly(dateFrom);
+      payments = payments.filter(
+        (payment) => normalizeDateOnly(payment.payment_date) >= fromDate
+      );
     }
     if (dateTo) {
-      const toTime = new Date(`${dateTo}T00:00:00`).getTime();
-      payments = payments.filter((payment) => paymentTime(payment.payment_date) <= toTime);
+      const toDate = normalizeDateOnly(dateTo);
+      payments = payments.filter(
+        (payment) => normalizeDateOnly(payment.payment_date) <= toDate
+      );
     }
     if (paymentMethod && paymentMethod !== 'all') {
       payments = payments.filter((payment) => payment.payment_method === paymentMethod);
@@ -221,9 +225,25 @@ export class ReportsService {
   }
 }
 
-/** Treats a DATE column as local midnight so range filters stay inclusive. */
-function paymentTime(value: string): number {
-  return new Date(value.length === 10 ? `${value}T00:00:00` : value).getTime();
+/**
+ * Normalizes either a YYYY-MM-DD date or a full ISO timestamp to a
+ * YYYY-MM-DD string. Comparing date-only strings keeps range filters
+ * inclusive of the entire end day and avoids invalid values such as
+ * "2026-01-01T00:00:00.000ZT00:00:00".
+ */
+function normalizeDateOnly(value: string): string {
+  // Date-only values and ISO timestamps both begin with the calendar date.
+  // Using the literal prefix keeps the comparison timezone-independent.
+  const prefix = /^(\d{4}-\d{2}-\d{2})/.exec(value);
+  if (prefix) return prefix[1];
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, '0');
+  const day = String(parsed.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 function escapeCsvCell(value: unknown): string {

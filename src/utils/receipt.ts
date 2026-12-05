@@ -45,6 +45,7 @@ export function buildReceiptHtml(payments: PaymentWithRelations[], applicationNa
   const studentNumber = firstPayment ? firstPayment.student_due?.student?.student_number ?? null : null;
   const classification = firstPayment ? firstPayment.student_due?.student?.classification ?? 'N/A' : 'N/A';
   const activityName = firstPayment ? firstPayment.student_due?.activity?.name ?? 'N/A' : 'N/A';
+  const recordedBy = firstPayment?.recorded_by ?? null;
 
   // Each active payment line lists its reference, amount, method, date, and
   // running balance so the receipt is self-contained for multiple installments.
@@ -55,9 +56,14 @@ export function buildReceiptHtml(payments: PaymentWithRelations[], applicationNa
       <div class="payment-line">
         <p class="field-label">Payment ${index + 1}</p>
         <div class="field-row">
-          <span class="field-label">Reference</span>
+          <span class="field-label">Transaction Reference</span>
           <span class="field-value">#${escapeHtml(payment.id)}</span>
         </div>
+        ${payment.reference_number ? `
+        <div class="field-row">
+          <span class="field-label">Ref #</span>
+          <span class="field-value">${escapeHtml(payment.reference_number)}</span>
+        </div>` : ''}
         <div class="field-row">
           <span class="field-label">Amount</span>
           <span class="field-value">${formatCurrency(payment.amount)}</span>
@@ -114,6 +120,11 @@ export function buildReceiptHtml(payments: PaymentWithRelations[], applicationNa
       <div class="field-row">
         <span class="field-label">Remaining Balance</span>
         <span class="field-value">${formatCurrency(remainingBalance)}</span>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">Recorded By</span>
+        <span class="field-value">${escapeHtml(recordedBy ?? 'N/A')}</span>
       </div>
 
       <div class="payment-lines">
